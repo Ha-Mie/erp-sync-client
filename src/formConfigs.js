@@ -1,0 +1,219 @@
+export const formConfigs = {
+  "Customer": {
+    sections: [
+      {
+        title: "Customer Details",
+        fields: [
+          { name: "customer_name", label: "Customer Name", type: "Data", required: true },
+          { name: "customer_type", label: "Customer Type", type: "Select", options: "Company\nIndividual", required: true },
+          { name: "customer_group", label: "Customer Group", type: "Link", options: "Customer Group", required: true },
+          { name: "territory", label: "Territory", type: "Link", options: "Territory", required: true }
+        ]
+      },
+      {
+        title: "Contact Info",
+        fields: [
+          { name: "email_id", label: "Email Address", type: "Data", required: false },
+          { name: "mobile_no", label: "Mobile Number", type: "Data", required: false }
+        ]
+      }
+    ]
+  },
+
+  "Supplier": {
+    sections: [
+      {
+        title: "Supplier Details",
+        fields: [
+          { name: "supplier_name", label: "Supplier Name", type: "Data", required: true },
+          { name: "supplier_group", label: "Supplier Group", type: "Link", options: "Supplier Group", required: true },
+          { name: "supplier_type", label: "Supplier Type", type: "Select", options: "Company\nIndividual", required: true },
+          { name: "country", label: "Country", type: "Link", options: "Country", required: false }
+        ]
+      }
+    ]
+  },
+
+  "Item": {
+    sections: [
+      {
+        title: "Basic Information",
+        fields: [
+          { name: "item_code", label: "Item Code", type: "Data", required: true },
+          { name: "item_name", label: "Item Name", type: "Data", required: false },
+          { name: "item_group", label: "Item Group", type: "Link", options: "Item Group", required: true },
+          { name: "stock_uom", label: "Default Unit of Measure", type: "Link", options: "UOM", required: true }
+        ]
+      },
+      {
+        title: "Pricing",
+        fields: [
+          { name: "standard_rate", label: "Selling Rate", type: "Currency", required: false },
+          { name: "description", label: "Description", type: "Text", required: false }
+        ]
+      }
+    ]
+  },
+
+  // --- QUOTATION & SALES ORDER ---
+  "Quotation": {
+    sections: [
+      {
+        title: "Customer Info",
+        fields: [
+          { name: "quotation_to", label: "Quotation To", type: "Select", options: "Customer\nLead", required: true },
+          { name: "party_name", label: "Customer / Lead", type: "Link", options: "Customer", required: true },
+          { name: "transaction_date", label: "Date", type: "Date", required: true },
+          { name: "valid_till", label: "Valid Till", type: "Date", required: false }
+        ]
+      },
+      {
+        title: "Items",
+        fields: [{ name: "items", label: "Items Grid", type: "Table", options: "Quotation Item", required: true }]
+      }
+    ]
+  },
+
+  "Sales Order": {
+    sections: [
+      {
+        title: "Customer Info",
+        fields: [
+          { name: "customer", label: "Customer", type: "Link", options: "Customer", required: true },
+          { name: "transaction_date", label: "Date", type: "Date", required: true },
+          { name: "delivery_date", label: "Delivery Date", type: "Date", required: true },
+          { name: "company", label: "Company", type: "Link", options: "Company", required: false }
+        ]
+      },
+      {
+        title: "Items",
+        fields: [{ name: "items", label: "Items Grid", type: "Table", options: "Sales Order Item", required: true }]
+      }
+    ]
+  },
+
+  // --- PURCHASING ---
+  "Purchase Order": {
+    sections: [
+      {
+        title: "Supplier Info",
+        fields: [
+          { name: "supplier", label: "Supplier", type: "Link", options: "Supplier", required: true },
+          { name: "transaction_date", label: "Date", type: "Date", required: true },
+          { name: "schedule_date", label: "Required By", type: "Date", required: true },
+          { name: "company", label: "Company", type: "Link", options: "Company", required: false }
+        ]
+      },
+      {
+        title: "Items",
+        fields: [{ name: "items", label: "Items Grid", type: "Table", options: "Purchase Order Item", required: true }]
+      }
+    ]
+  },
+
+  "Purchase Receipt": {
+    sections: [
+      {
+        title: "Receipt Details",
+        fields: [
+          { name: "supplier", label: "Supplier", type: "Link", options: "Supplier", required: true },
+          { name: "posting_date", label: "Posting Date", type: "Date", required: true },
+          { name: "posting_time", label: "Posting Time", type: "Data", required: false },
+          { name: "company", label: "Company", type: "Link", options: "Company", required: false }
+        ]
+      },
+      {
+        title: "Items (GRN)",
+        fields: [{ name: "items", label: "Received Items", type: "Table", options: "Purchase Receipt Item", required: true }]
+      }
+    ]
+  },
+
+  // --- INVOICES & DELIVERY ---
+  "Sales Invoice": {
+    sections: [
+      {
+        title: "Invoice Details",
+        fields: [
+          { name: "customer", label: "Customer", type: "Link", options: "Customer", required: true },
+          { name: "posting_date", label: "Posting Date", type: "Date", required: true },
+          { name: "due_date", label: "Due Date", type: "Date", required: false },
+          { name: "company", label: "Company", type: "Link", options: "Company", required: false }
+        ]
+      },
+      {
+        title: "Items",
+        fields: [{ name: "items", label: "Items Grid", type: "Table", options: "Sales Invoice Item", required: true }]
+      }
+    ]
+  },
+
+  "Purchase Invoice": {
+    sections: [
+      {
+        title: "Invoice Details",
+        fields: [
+          { name: "supplier", label: "Supplier", type: "Link", options: "Supplier", required: true },
+          { name: "posting_date", label: "Posting Date", type: "Date", required: true },
+          { name: "due_date", label: "Due Date", type: "Date", required: false },
+          { name: "bill_no", label: "Supplier Invoice No", type: "Data", required: false }
+        ]
+      },
+      {
+        title: "Items",
+        fields: [{ name: "items", label: "Items Grid", type: "Table", options: "Purchase Invoice Item", required: true }]
+      }
+    ]
+  },
+
+  "Delivery Note": {
+    sections: [
+      {
+        title: "Delivery Details",
+        fields: [
+          { name: "customer", label: "Customer", type: "Link", options: "Customer", required: true },
+          { name: "posting_date", label: "Posting Date", type: "Date", required: true },
+          { name: "company", label: "Company", type: "Link", options: "Company", required: false }
+        ]
+      },
+      {
+        title: "Items",
+        fields: [{ name: "items", label: "Items Grid", type: "Table", options: "Delivery Note Item", required: true }]
+      }
+    ]
+  },
+
+  // --- ACCOUNTING ---
+  "Payment Entry": {
+    sections: [
+      {
+        title: "Payment Details",
+        fields: [
+          { name: "payment_type", label: "Payment Type", type: "Select", options: "Receive\nPay\nInternal Transfer", required: true },
+          { name: "party_type", label: "Party Type", type: "Select", options: "Customer\nSupplier", required: false },
+          { name: "party", label: "Party", type: "Link", options: "Customer", required: false },
+          { name: "posting_date", label: "Posting Date", type: "Date", required: true },
+          { name: "paid_amount", label: "Paid Amount", type: "Currency", required: true },
+          { name: "company", label: "Company", type: "Link", options: "Company", required: false }
+        ]
+      }
+    ]
+  },
+
+  "Journal Entry": {
+    sections: [
+      {
+        title: "Journal Details",
+        fields: [
+          { name: "voucher_type", label: "Voucher Type", type: "Select", options: "Journal Entry\nBank Entry\nCash Entry", required: true },
+          { name: "posting_date", label: "Posting Date", type: "Date", required: true },
+          { name: "company", label: "Company", type: "Link", options: "Company", required: true }
+        ]
+      },
+      {
+        title: "Accounts",
+        fields: [{ name: "accounts", label: "Account Entries", type: "Table", options: "Journal Entry Account", required: true }]
+      }
+    ]
+  }
+};

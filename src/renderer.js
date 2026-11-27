@@ -1,0 +1,927 @@
+import { formConfigs } from './formConfigs.js';
+
+const screens = {
+  login: document.getElementById('login-page'),
+  home: document.getElementById('home-screen'),
+  list: document.getElementById('list-screen'),
+  form: document.getElementById('form-screen'),
+  settings: document.getElementById('settings-screen'),
+  linkManager: document.getElementById('link-manager-screen'),
+  logs: document.getElementById('logs-screen'),
+  profile: document.getElementById('profile-screen')
+};
+
+let activeDoctype = null;
+let activeSchema = [];
+let activeLocalId = null;
+let previousScreen = 'home';
+
+// --- ROUTING ---
+function showScreen(screenName) {
+  Object.values(screens).forEach(s => { 
+    if (s) { s.style.display = 'none'; s.classList.remove('active'); }
+  });
+  if (screens[screenName]) {
+    screens[screenName].style.display = (screenName === 'login') ? 'flex' : 'block';
+    screens[screenName].classList.add('active');
+  }
+}
+
+// --- LOGIN ---
+document.getElementById('btn-login').addEventListener('click', async () => {
+  const url = document.getElementById('login-url').value;
+  const key = document.getElementById('login-key').value;
+  const secret = document.getElementById('login-secret').value;
+  
+  const res = await window.api.login({ url, apiKey: key, apiSecret: secret });
+  if (res.success) {
+    showScreen('home');
+    loadDocTypes();
+  } else {
+    document.getElementById('login-error').textContent = res.message;
+  }
+});
+
+document.getElementById('btn-logout').addEventListener('click', async () => {
+  await window.api.logout();
+  showScreen('login');
+});
+
+// --- SETTINGS & LINK MANAGER ---
+document.getElementById('btn-settings').addEventListener('click', async () => {
+  previousScreen = 'home';
+  showScreen('settings');
+  const isAutoSync = await window.api.getAutoSync();
+  document.getElementById('setting-auto-sync').checked = isAutoSync;
+  
+  // Load the retention rules UI
+  await loadCleanupRules();
+});
+
+// NEW FUNCTION: Load and render the retention rules
+async function loadCleanupRules() {
+  const container = document.getElementById('cleanup-rules-container');
+  const selectEl = document.getElementById('cleanup-select-doctype');
+  const daysEl = document.getElementById('cleanup-select-days');
+  const addBtn = document.getElementById('btn-add-cleanup-rule');
+  const runBtn = document.getElementById('btn-run-cleanup');
+  
+  container.innerHTML = '<p>Loading...</p>';
+  
+  // 1. Fetch all available DocTypes from the app (same list used for the Workspace)
+  const myDocuments = ["Customer", "Item", "Sales Invoice", "Supplier", "Quotation", "Sales Order"]; 
+  // (You can add more here later)
+  
+  // 2. Fetch existing rules
+  const existingRules = await window.api.getCleanupRules();
+  const rulesMap = {};
+  existingRules.forEach(r => rulesMap[r.doctype] = r.days);
+  
+  // 3. Populate the Dropdown (Only show DocTypes that DON'T have a rule yet)
+  const availableDocs = myDocuments.filter(dt => !rulesMap[dt]);
+  selectEl.innerHTML = `<option value="">-- Choose --</option>` + 
+    availableDocs.map(dt => `<option value="${dt}">${dt}</option>`).join('');
+
+  // 4. Render the existing rules list
+  if (existingRules.length === 0) {
+    container.innerHTML = '<p style="color: #6b7280; font-size: 14px;">No rules set. Records are kept forever.</p>';
+  } else {
+    container.innerHTML = existingRules.map(rule => {
+      const inputId = `cleanup-days-${rule.doctype.replace(/\s/g, '')}`;
+      return `
+        <div style="display: flex; justify-content: space-between; align-items: center; padding: 15px; border: 1px solid #e5e7eb; border-radius: 8px; background: #fff;">
+          <strong style="font-size: 15px;">${rule.doctype}</strong>
+          <div style="display: flex; align-items: center; gap: 10px;">
+            <label style="font-size: 13px; color: #6b7280; margin: 0;">Delete after</label>
+            <input type="number" id="${inputId}" value="${rule.days}" min="1" style="width: 80px; margin: 0; padding: 6px;">
+            <label style="font-size: 13px; color: #6b7280; margin: 0;">days</label>
+            <button class="btn-update-rule" data-doctype="${rule.doctype}" data-input="${inputId}" style="padding: 6px 12px; font-size: 12px; width: auto; background: #6c757d;">Update</button>
+            <button class="btn-remove-rule" data-doctype="${rule.doctype}" style="padding: 6px 12px; font-size: 12px; width: auto; background: #dc3545;">Remove</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  // 5. Handle "Add Rule" Click
+  addBtn.onclick = async () => {
+    const selectedDoctype = selectEl.value;
+    const daysVal = daysEl.value;
+    
+    if (!selectedDoctype || !daysVal || parseInt(daysVal) < 1) {
+      alert("Please select a DocType and enter a valid number of days (1 or more).");
+      return;
+    }
+    
+    await window.api.saveCleanupRule({ doctype: selectedDoctype, days: parseInt(daysVal) });
+    daysEl.value = ''; // Clear the input
+    await loadCleanupRules(); // Refresh the UI
+  };
+
+  // 6. Handle "Update Rule" Click
+  document.querySelectorAll('.btn-update-rule').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      const doctype = e.target.getAttribute('data-doctype');
+      const inputId = e.target.getAttribute('data-input');
+      const daysVal = document.getElementById(inputId).value;
+      
+      await window.api.saveCleanupRule({ doctype, days: parseInt(daysVal) });
+      e.target.textContent = "Saved!";
+      setTimeout(() => { e.target.textContent = "Update"; }, 2000);
+    });
+  });
+
+  // 7. Handle "Remove Rule" Click (which deletes the rule, meaning "Keep Forever")
+  document.querySelectorAll('.btn-remove-rule').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      const doctype = e.target.getAttribute('data-doctype');
+      if (confirm(`Stop auto-deleting ${doctype}? They will be kept forever.`)) {
+        await window.api.saveCleanupRule({ doctype, days: null });
+        await loadCleanupRules(); // Refresh the UI
+      }
+    });
+  });
+
+  // 8. Handle "Clean Up Now" Button Click (Triggers the delete rule function at ago)
+  // NEW: Handle "Run Cleanup Now" Click
+  runBtn.onclick = async () => {
+    // Check if there are rules in the UI
+    const existingRules = await window.api.getCleanupRules();
+    if (existingRules.length === 0) {
+      alert("No cleanup rules found. Please add a rule below first.");
+      return;
+    }
+
+    const originalText = runBtn.textContent;
+    runBtn.textContent = "Cleaning up...";
+    runBtn.disabled = true;
+    
+    const res = await window.api.runCleanupNow();
+    
+    if (res.success) {
+      alert("Cleanup finished! Check the terminal to see what was deleted.");
+    } else {
+      alert(res.message);
+    }
+    
+    runBtn.textContent = originalText;
+    runBtn.disabled = false;
+    
+    await loadCleanupRules();
+  };
+}
+
+document.getElementById('btn-settings-back').addEventListener('click', () => {
+  // showScreen('home');
+  showScreen(previousScreen);
+});
+
+document.getElementById('setting-auto-sync').addEventListener('change', async (e) => {
+  await window.api.setAutoSync(e.target.checked);
+});
+
+document.getElementById('btn-master-data').addEventListener('click', async () => {
+  showScreen('linkManager');
+  await loadLinkManager();
+});
+
+document.getElementById('btn-link-manager-back').addEventListener('click', () => {
+  showScreen('home');
+});
+
+async function loadLinkManager() {
+  const listContainer = document.getElementById('link-manager-list');
+  listContainer.innerHTML = '<p>Checking cache...</p>';
+  
+  const counts = await window.api.getLinkCounts();
+  
+  const doctypesToManage = [
+    "Customer",
+    "Customer Group",
+    "Supplier",
+    "Supplier Group",
+    "Item",
+    "Item Group",
+    "UOM",
+    "Territory",
+    "Company",
+    "Designation",
+    "Department",
+    "Country",
+    "Account"
+  ];
+  
+  listContainer.innerHTML = doctypesToManage.map(dt => {
+    const count = counts[dt] || 0;
+    return `
+      <div style="display: flex; justify-content: space-between; align-items: center; padding: 15px; border: 1px solid #d1d8dd; border-radius: 8px; background: #f9f9f9;">
+        <div>
+          <strong style="font-size: 16px;">${dt}</strong>
+          <div style="color: #666; font-size: 13px; margin-top: 4px;">
+            ${count > 0 ? `<span style="color: green;">✔ ${count} records cached</span>` : '<span style="color: red;">✖ Not cached</span>'}
+          </div>
+        </div>
+        <button class="btn-sync-link" data-doctype="${dt}" style="width: auto; padding: 8px 15px;">Download</button>
+      </div>
+    `;
+  }).join('');
+  
+  document.querySelectorAll('.btn-sync-link').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      const doctype = e.target.getAttribute('data-doctype');
+      const originalText = e.target.textContent;
+      e.target.textContent = "Downloading...";
+      e.target.disabled = true;
+      
+      const res = await window.api.syncLinkDoctype(doctype);
+      
+      if (res.success) alert(`Successfully downloaded ${res.count} ${doctype} records!`);
+      else alert(`Failed to download: ${res.message}`);
+      
+      e.target.textContent = originalText;
+      e.target.disabled = false;
+      await loadLinkManager();
+    });
+  });
+}
+
+// --- HOME (DocType Grid) ---
+async function loadDocTypes() {
+  const grid = document.getElementById('doctype-grid');
+  grid.innerHTML = '';
+  
+  const docConfig = {
+    "Customer": { label: "Customer", icon: "fa-user-tie", color: "#3b82f6" },
+    "Supplier": { label: "Supplier", icon: "fa-truck", color: "#8b5cf6" },
+    "Item": { label: "Item", icon: "fa-box-open", color: "#f59e0b" },
+    "Quotation": { label: "Quotation", icon: "fa-file-signature", color: "#0ea5e9" },
+    "Sales Order": { label: "Sales Order", icon: "fa-shopping-cart", color: "#10b981" },
+    "Sales Invoice": { label: "Sales Invoice", icon: "fa-file-invoice-dollar", color: "#059669" },
+    "Delivery Note": { label: "Delivery Note", icon: "fa-shipping-fast", color: "#f97316" },
+    "Purchase Order": { label: "Purchase Order", icon: "fa-clipboard-list", color: "#d946ef" },
+    
+    // CUSTOM LABEL FOR PURCHASE RECEIPT
+    "Purchase Receipt": { label: "Goods Received Note", icon: "fa-dolly", color: "#14b8a6" }, 
+    
+    "Purchase Invoice": { label: "Purchase Invoice", icon: "fa-file-invoice", color: "#ef4444" },
+    "Payment Entry": { label: "Payment Entry", icon: "fa-money-check-alt", color: "#22c55e" },
+    "Journal Entry": { label: "Journal Entry", icon: "fa-book", color: "#6366f1" }
+  };
+  
+  Object.keys(docConfig).forEach(dt => {
+    const config = docConfig[dt];
+    const card = document.createElement('div');
+    card.className = 'doctype-card';
+    card.innerHTML = `
+      <div class="doctype-icon" style="background: ${config.color}15; color: ${config.color};">
+        <i class="fas ${config.icon}"></i>
+      </div>
+      <span>${config.label}</span>
+    `;
+    // We still pass the REAL doctype "Purchase Receipt" to the click handler
+    card.onclick = () => openDoctypeList(dt);
+    grid.appendChild(card);
+  });
+}
+
+
+// --- LIST VIEW ---
+async function openDoctypeList(doctype) {
+  activeDoctype = doctype;
+
+  const docConfig = { "Purchase Receipt": "Goods Received Note" };
+  document.getElementById('list-title').textContent = docConfig[doctype] || doctype
+
+  showScreen('list');
+  
+  const records = await window.api.listRecords(doctype);
+  const listContainer = document.getElementById('records-list');
+  
+  if (records.length === 0) {
+    listContainer.innerHTML = '<div style="padding: 20px; text-align: center; color: #888;">No local records found. Click "+ Create New".</div>';
+    return;
+  }
+
+  listContainer.innerHTML = records.map(r => {
+    const data = JSON.parse(r.data);
+    const isSynced = !!r.server_name;
+    
+    let title = r.server_name || data.customer_name || data.item_name || data.item_code || data.title || data.name || data.subject || data.customer || r.local_id;
+    let subtitle = data.customer_type || data.item_group || data.customer || data.email_id || '';
+    
+    const clickAttr = `onclick="window.openRecordForm('${r.local_id}', ${isSynced})"`;
+    
+    return `
+      <div class="list-row" style="cursor: pointer;" ${clickAttr}>
+        <div>
+          <strong style="font-size: 15px;">${title}</strong>
+          <div style="font-size: 13px; color: #687178; margin-top: 4px;">${subtitle}</div>
+        </div>
+        <div style="text-align: right;">
+          <span class="badge ${isSynced ? 'synced' : 'pending'}">
+            ${isSynced ? 'Synced' : 'Pending'}
+          </span>
+          <div style="font-size: 11px; color: #999; margin-top: 6px;">${new Date(r.created_at).toLocaleString()}</div>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+// --- HELPER: RENDER SINGLE FIELD ---
+function renderSingleField(field, existingData) {
+  const fieldType = field.fieldtype || field.type; 
+  const fieldName = field.name || field.fieldname;
+  
+  const required = field.req || field.required ? 'required' : '';
+  const label = (field.req || field.required) ? `${field.label} *` : field.label;
+  
+  const val = existingData[fieldName] !== undefined 
+    ? existingData[fieldName] 
+    : (field.default || '');
+
+  const isWide = fieldType === 'Text' || fieldType === 'Small Text' || fieldType === 'Table';
+  const colSpan = isWide ? 'grid-column: span 4;' : '';
+
+  let html = `<div class="form-group" style="margin-bottom: 15px; ${colSpan}">`;
+
+  if (fieldType === 'Check') {
+    html += `<label style="display: flex; align-items: center; cursor: pointer; margin-top: 25px;">
+      <input type="checkbox" id="field-${fieldName}" style="width: auto; margin-right: 10px;" ${val ? 'checked' : ''}> 
+      ${field.label}
+    </label>`;
+  } else if (fieldType === 'Table') {
+    html += `<label style="font-size: 13px; font-weight: bold; color: #444; margin-bottom: 8px; display: block;">${label}</label>
+             <div style="border: 1px solid #d1d8dd; border-radius: 6px; padding: 10px; background: #f9f9f9;">
+               <div id="table-body-${fieldName}"></div>
+               <button type="button" class="btn-add-row" data-field="${fieldName}" data-child-doctype="${field.options}" style="margin-top: 10px; background: #6c757d; font-size: 12px; padding: 5px 10px; width: auto;">+ Add Item</button>
+             </div>`;
+  } else {
+    html += `<label style="font-size: 13px; font-weight: bold; color: #444; margin-bottom: 8px; display: block;">${label}</label>`;
+    
+    if (fieldType === 'Link') {
+      html += `<select id="field-${fieldName}" ${required} style="padding: 10px; font-size: 14px; width: 100%;">
+                 <option value="${val}">${val || 'Loading...'}</option>
+               </select>`;
+    } else if (isWide) {
+      html += `<textarea id="field-${fieldName}" ${required} rows="4" style="padding: 10px; font-size: 14px; width: 100%;">${val}</textarea>`;
+    } else if (fieldType === 'Select') {
+      const options = field.options ? field.options.split('\n').filter(o => o.trim()) : [];
+      html += `<select id="field-${fieldName}" ${required} style="padding: 10px; font-size: 14px; width: 100%;"><option value="">Select...</option>`;
+      options.forEach(opt => html += `<option value="${opt}" ${opt === val ? 'selected' : ''}>${opt}</option>`);
+      html += `</select>`;
+    } else if (fieldType === 'Date') {
+      html += `<input type="date" id="field-${fieldName}" value="${val}" ${required} style="padding: 10px; font-size: 14px; width: 100%;">`;
+    } else if (['Int', 'Float', 'Currency'].includes(fieldType)) {
+      html += `<input type="number" step="any" id="field-${fieldName}" value="${val}" ${required} style="padding: 10px; font-size: 14px; width: 100%;">`;
+    } else {
+      html += `<input type="text" id="field-${fieldName}" value="${val}" ${required} style="padding: 10px; font-size: 14px; width: 100%;">`;
+    }
+  }
+  html += `</div>`;
+  return html;
+}
+
+// --- HELPER: ATTACH LISTENERS ---
+async function attachFormListeners(existingData = {}) {
+  // 1. Load Link Options
+  for (const field of activeSchema) {
+    const fieldType = field.fieldtype || field.type;
+    const fieldName = field.name || field.fieldname;
+    if (fieldType === 'Link') {
+      const selectEl = document.getElementById(`field-${fieldName}`);
+      if (selectEl) {
+        const options = await window.api.getLinkOptions(field.options, '');
+        const currentVal = existingData[fieldName] || '';
+        let optsHTML = `<option value="">Select...</option>`;
+        options.forEach(opt => {
+          optsHTML += `<option value="${opt.value}" ${opt.value === currentVal ? 'selected' : ''}>${opt.label}</option>`;
+        });
+        selectEl.innerHTML = optsHTML;
+      }
+    }
+  }
+
+  // 2. Attach Child Table Add Row
+    // 2. Attach Child Table "Add Row"
+  document.querySelectorAll('.btn-add-row').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      const fieldname = e.target.getAttribute('data-field');
+      const tableBody = document.getElementById(`table-body-${fieldname}`);
+      const parentDoctype = activeDoctype; // e.g., "Purchase Receipt" or "Journal Entry"
+      
+      // SMART FIELDS: Define the exact columns for each child table
+      let fieldsToRender = [];
+      
+      if (parentDoctype === 'Journal Entry') {
+        fieldsToRender = [
+          { fieldname: 'account', label: 'Account', fieldtype: 'Link', options: 'Account' },
+          { fieldname: 'debit_in_account_currency', label: 'Debit', fieldtype: 'Currency' },
+          { fieldname: 'credit_in_account_currency', label: 'Credit', fieldtype: 'Currency' }
+        ];
+      } else if (parentDoctype === 'Payment Entry') {
+         // Payment entry doesn't usually have a child table in the same way, but just in case:
+         fieldsToRender = [
+          { fieldname: 'account', label: 'Account', fieldtype: 'Link', options: 'Account' },
+          { fieldname: 'amount', label: 'Amount', fieldtype: 'Currency' }
+        ];
+      } else {
+        // Default for Sales/Purchase Invoices, Orders, GRNs
+        fieldsToRender = [
+          { fieldname: 'item_code', label: 'Item Code', fieldtype: 'Link', options: 'Item' },
+          { fieldname: 'qty', label: 'Quantity', fieldtype: 'Float' },
+          { fieldname: 'rate', label: 'Rate', fieldtype: 'Currency' }
+        ];
+      }
+
+      const rowId = `row-${Date.now()}`;
+      let rowHTML = `<div id="${rowId}" style="display: flex; gap: 10px; margin-bottom: 10px; align-items: flex-end; background: white; padding: 10px; border: 1px solid #ddd; border-radius: 4px;">`;
+      
+      for (const childField of fieldsToRender) {
+        rowHTML += `<div style="flex: 1;">`;
+        rowHTML += `<label style="font-size: 11px; color: #666; display: block; margin-bottom: 4px;">${childField.label}</label>`;
+        
+        if (childField.fieldtype === 'Link') {
+          rowHTML += `<select class="child-input" data-field="${childField.fieldname}" style="margin: 0; padding: 5px; font-size: 12px; width: 100%; box-sizing: border-box;">
+                         <option value="">Loading...</option>
+                       </select>`;
+        } else {
+          rowHTML += `<input type="text" class="child-input" data-field="${childField.fieldname}" placeholder="${childField.label}" style="margin: 0; padding: 5px; font-size: 12px; width: 100%; box-sizing: border-box;">`;
+        }
+        rowHTML += `</div>`;
+      }
+      
+      rowHTML += `<button type="button" class="btn-remove-row" style="background: #dc3545; padding: 5px 10px; width: auto; margin: 0; height: 30px;">X</button></div>`;
+      
+      tableBody.insertAdjacentHTML('beforeend', rowHTML);
+      
+      // Load Link options (Item or Account)
+      for (const childField of fieldsToRender) {
+        if (childField.fieldtype === 'Link') {
+          const childSelect = document.querySelector(`#${rowId} .child-input[data-field="${childField.fieldname}"]`);
+          if (childSelect) {
+            window.api.getLinkOptions(childField.options, '').then(options => {
+              let optsHTML = `<option value="">Select...</option>`;
+              options.forEach(opt => { optsHTML += `<option value="${opt.value}">${opt.label}</option>`; });
+              childSelect.innerHTML = optsHTML;
+            });
+          }
+        }
+      }
+      
+      document.querySelector(`#${rowId} .btn-remove-row`).addEventListener('click', () => {
+        document.getElementById(rowId).remove();
+      });
+    });
+  });
+
+
+
+  // 3. Pre-fill Child Table
+  for (const field of activeSchema) {
+    const fieldType = field.fieldtype || field.type;
+    const fieldName = field.name || field.fieldname;
+    
+    if (fieldType === 'Table' && existingData[fieldName] && existingData[fieldName].length > 0) {
+      const tableBody = document.getElementById(`table-body-${fieldName}`);
+      const rows = existingData[fieldName];
+      
+      let fieldsToRender = [];
+      if (activeDoctype === 'Journal Entry') {
+        fieldsToRender = [
+          { fieldname: 'account', label: 'Account', fieldtype: 'Link', options: 'Account' },
+          { fieldname: 'debit_in_account_currency', label: 'Debit', fieldtype: 'Currency' },
+          { fieldname: 'credit_in_account_currency', label: 'Credit', fieldtype: 'Currency' } 
+        ];
+      } else {
+        fieldsToRender = [
+          { fieldname: 'item_code', label: 'Item Code', fieldtype: 'Link', options: 'Item' },
+          { fieldname: 'qty', label: 'Quantity', fieldtype: 'Float' },
+          { fieldname: 'rate', label: 'Rate', fieldtype: 'Currency' }
+        ];
+      }
+
+      for (const rowData of rows) {
+        const rowId = `row-${Date.now()}`;
+        let rowHTML = `<div id="${rowId}" style="display: flex; gap: 10px; margin-bottom: 10px; align-items: flex-end; background: white; padding: 10px; border: 1px solid #ddd; border-radius: 4px;">`;
+        
+        for (const childField of fieldsToRender) {
+          const val = rowData[childField.fieldname] || '';
+          rowHTML += `<div style="flex: 1;">`;
+          rowHTML += `<label style="font-size: 11px; color: #666; display: block; margin-bottom: 4px;">${childField.label}</label>`;
+          
+          if (childField.fieldtype === 'Link') {
+            rowHTML += `<select class="child-input" data-field="${childField.fieldname}" style="margin: 0; padding: 5px; font-size: 12px; width: 100%; box-sizing: border-box;"><option value="${val}">${val || 'Loading...'}</option></select>`;
+          } else {
+            rowHTML += `<input type="text" class="child-input" data-field="${childField.fieldname}" value="${val}" placeholder="${childField.label}" style="margin: 0; padding: 5px; font-size: 12px; width: 100%; box-sizing: border-box;">`;
+          }
+          rowHTML += `</div>`;
+        }
+        
+        rowHTML += `<button type="button" class="btn-remove-row" style="background: #dc3545; padding: 5px 10px; width: auto; margin: 0; height: 30px;">X</button></div>`;
+        tableBody.insertAdjacentHTML('beforeend', rowHTML);
+        
+        // Load Link options for existing row
+        for (const childField of fieldsToRender) {
+          if (childField.fieldtype === 'Link') {
+            const childSelect = document.querySelector(`#${rowId} .child-input[data-field="${childField.fieldname}"]`);
+            if (childSelect) {
+               window.api.getLinkOptions(childField.options, '').then(options => {
+                const currentVal = rowData[childField.fieldname] || '';
+                let optsHTML = `<option value="">Select...</option>`;
+                options.forEach(opt => { optsHTML += `<option value="${opt.value}" ${opt.value === currentVal ? 'selected' : ''}>${opt.label}</option>`; });
+                childSelect.innerHTML = optsHTML;
+              });
+            }
+          }
+        }
+        
+        document.querySelector(`#${rowId} .btn-remove-row`).addEventListener('click', () => {
+          document.getElementById(rowId).remove();
+        });
+      }
+    }
+  }
+
+
+
+}
+
+// --- HELPER: EXTRACT FORM DATA ---
+function extractFormData() {
+  const data = {};
+  let missingFields = [];
+
+  activeSchema.forEach(field => {
+    const fieldType = field.fieldtype || field.type;
+    const fieldName = field.name || field.fieldname;
+    
+    if (fieldType === 'Table') {
+      const rows = [];
+      const tableBody = document.getElementById(`table-body-${fieldName}`);
+      if (tableBody) {
+        for (let rowEl of tableBody.children) {
+          const rowData = {};
+          rowEl.querySelectorAll('.child-input').forEach(input => {
+            const fname = input.getAttribute('data-field');
+            const val = input.value;
+            rowData[fname] = !isNaN(val) && val !== '' ? Number(val) : val;
+          });
+          rows.push(rowData);
+        }
+      }
+      data[fieldName] = rows;
+      
+      if ((field.req || field.required) && rows.length === 0) {
+        missingFields.push(field.label);
+      }
+    } else {
+      const el = document.getElementById(`field-${fieldName}`);
+      if (el) {
+        const val = fieldType === 'Check' ? (el.checked ? 1 : 0) : el.value;
+        data[fieldName] = val;
+        
+        if ((field.req || field.required) && (val === '' || val === null || val === undefined)) {
+          missingFields.push(field.label);
+        }
+      }
+    }
+  });
+
+  if (missingFields.length > 0) {
+    alert(`Please fill in mandatory fields:\n- ${missingFields.join('\n- ')}`);
+    return null; 
+  }
+
+  return data;
+}
+
+// --- CREATE NEW RECORD ---
+document.getElementById('btn-new-record').addEventListener('click', async () => {
+  activeLocalId = null;
+  showScreen('form');
+  document.getElementById('form-title').textContent = `New ${activeDoctype}`;
+  const formContainer = document.getElementById('dynamic-form-fields');
+
+  const docConfig = { "Purchase Receipt": "Goods Received Note" };
+  const displayTitle = docConfig[activeDoctype] || activeDoctype;
+
+  document.getElementById('form-title').textContent = `New ${displayTitle}`;
+  
+  const config = formConfigs[activeDoctype];
+
+  if (config) {
+    activeSchema = config.sections.flatMap(s => s.fields);
+    let formHTML = '';
+    
+    for (const section of config.sections) {
+      const hasTable = section.fields.some(f => f.type === 'Table');
+      const gridCols = hasTable ? '1fr' : 'repeat(4, 1fr)';
+
+      formHTML += `<h4 style="margin: 25px 0 15px 0; color: #1c2126; border-bottom: 1px solid #eee; padding-bottom: 5px;">${section.title}</h4>`;
+      formHTML += `<div style="display: grid; grid-template-columns: ${gridCols}; gap: 15px; margin-bottom: 20px;">`;
+      
+      for (const field of section.fields) {
+        formHTML += renderSingleField(field, {});
+      }
+      formHTML += `</div>`;
+    }
+    
+    formHTML += `<button id="btn-save-new" style="width: 100%; margin-top: 20px;">Save Locally</button>`;
+    formContainer.innerHTML = formHTML;
+    await attachFormListeners({});
+  } else {
+    formContainer.innerHTML = '<p>Loading schema...</p>';
+    activeSchema = await window.api.getSchema(activeDoctype);
+    if (activeSchema.length === 0) { formContainer.innerHTML = '<p>No internet.</p>'; return; }
+    
+    let formHTML = '';
+    for (const field of activeSchema.slice(0, 6)) {
+      if (['Section Break', 'Column Break', 'Tab Break', 'HTML', 'Button', 'Table'].includes(field.fieldtype)) continue;
+      formHTML += renderSingleField(field, {});
+    }
+    formHTML = `<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">${formHTML}</div>`;
+    formHTML += `<button id="btn-save-new" style="width: 100%; margin-top: 20px;">Save Locally</button>`;
+    formContainer.innerHTML = formHTML;
+    await attachFormListeners({});
+  }
+
+  document.getElementById('btn-save-new').addEventListener('click', async () => {
+    const data = extractFormData();
+    if (!data) return; 
+    await window.api.createRecord(activeDoctype, data);
+    backToList();
+  });
+});
+
+// --- EDIT EXISTING RECORD ---
+window.openRecordForm = async (localId, isReadOnly = false) => {
+  activeLocalId = localId;
+  showScreen('form');
+
+  const docConfig = { "Purchase Receipt": "Goods Received Note (GRN)" };
+  const displayTitle = docConfig[activeDoctype] || activeDoctype;
+
+  document.getElementById('form-title').textContent = isReadOnly ? `View ${activeDoctype}` : `Edit ${activeDoctype}`;
+  const formContainer = document.getElementById('dynamic-form-fields');
+  
+  const records = await window.api.listRecords(activeDoctype);
+  const record = records.find(r => r.local_id === localId);
+  const existingData = record ? JSON.parse(record.data) : {};
+
+  const config = formConfigs[activeDoctype];
+
+  if (config) {
+    activeSchema = config.sections.flatMap(s => s.fields);
+    let formHTML = '';
+    
+    for (const section of config.sections) {
+      const hasTable = section.fields.some(f => f.type === 'Table');
+      const gridCols = hasTable ? '1fr' : 'repeat(4, 1fr)';
+
+      formHTML += `<h4 style="margin: 25px 0 15px 0; color: #1c2126; border-bottom: 1px solid #eee; padding-bottom: 5px;">${section.title}</h4>`;
+      formHTML += `<div style="display: grid; grid-template-columns: ${gridCols}; gap: 15px; margin-bottom: 20px;">`;
+      
+      for (const field of section.fields) {
+        formHTML += renderSingleField(field, existingData);
+      }
+      formHTML += `</div>`;
+    }
+    
+    if (!isReadOnly) {
+      formHTML += `<div style="display: flex; gap: 10px; margin-top: 20px;"><button id="btn-update-record" style="flex: 1;">Update Locally</button><button id="btn-delete-record" style="background: #dc3545; flex: 0.3;">Delete</button></div>`;
+    }
+    formContainer.innerHTML = formHTML;
+    await attachFormListeners(existingData);
+  } else {
+    formContainer.innerHTML = '<p>Loading schema...</p>';
+    activeSchema = await window.api.getSchema(activeDoctype);
+    let formHTML = '';
+    for (const field of activeSchema.slice(0, 6)) {
+      if (['Section Break', 'Column Break', 'Tab Break', 'HTML', 'Button', 'Table'].includes(field.fieldtype)) continue;
+      formHTML += renderSingleField(field, existingData);
+    }
+    formHTML = `<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">${formHTML}</div>`;
+    if (!isReadOnly) {
+      formHTML += `<div style="display: flex; gap: 10px; margin-top: 20px;"><button id="btn-update-record" style="flex: 1;">Update Locally</button><button id="btn-delete-record" style="background: #dc3545; flex: 0.3;">Delete</button></div>`;
+    }
+    formContainer.innerHTML = formHTML;
+    await attachFormListeners(existingData);
+  }
+
+  if (isReadOnly) {
+    formContainer.querySelectorAll('input, select, textarea').forEach(el => {
+      el.disabled = true;
+      el.style.backgroundColor = '#f4f5f6';
+      el.style.color = '#687178';
+      el.style.cursor = 'not-allowed';
+    });
+  } else {
+    document.getElementById('btn-update-record').addEventListener('click', async () => {
+      const data = extractFormData();
+      if (!data) return; 
+      await window.api.updateRecord(localId, activeDoctype, data);
+      backToList();
+    });
+    
+    document.getElementById('btn-delete-record').addEventListener('click', () => {
+      if (confirm("Are you sure you want to delete this local record?")) {
+        window.api.deleteRecord(localId).then(() => backToList());
+      }
+    });
+  }
+};
+
+// --- ERROR LOGS ---
+document.getElementById('btn-logs').addEventListener('click', async () => {
+  showScreen('logs');
+  await loadErrorLogs();
+});
+
+document.getElementById('btn-logs-back').addEventListener('click', () => {
+  showScreen('home');
+});
+
+async function loadErrorLogs() {
+  const container = document.getElementById('logs-list');
+  const logs = await window.api.getErrorLogs();
+  
+  if (logs.length === 0) {
+    container.innerHTML = '<p style="color: #6b7280;">No logs found. The system is running smoothly.</p>';
+    return;
+  }
+
+  container.innerHTML = logs.map(log => {
+    const isSuccess = log.stack === 'Success';
+    const color = isSuccess ? '#10b981' : '#dc3545'; // Green for success, Red for error
+    return `
+      <div style="border: 1px solid #e5e7eb; border-left: 4px solid ${color}; border-radius: 8px; padding: 15px; background: #fff;">
+        <div style="display: flex; justify-content: space-between; margin-bottom: 10px;">
+          <strong style="color: ${color};">${log.message}</strong>
+          <span style="font-size: 12px; color: #6b7280;">${new Date(log.created_at).toLocaleString()}</span>
+        </div>
+        ${!isSuccess ? `<pre style="background: #f9fafb; padding: 10px; border-radius: 4px; font-size: 12px;">${log.stack || 'No stack trace'}</pre>` : ''}
+      </div>
+    `;
+  }).join('');
+}
+
+document.getElementById('btn-clear-logs').addEventListener('click', async () => {
+  if (confirm("Are you sure you want to clear all error logs?")) {
+    await window.api.clearErrorLogs();
+    await loadErrorLogs();
+  }
+});
+
+// --- NAVIGATION & SYNC ---
+function backToList() {
+  openDoctypeList(activeDoctype);
+}
+
+document.getElementById('btn-back-home').addEventListener('click', () => {
+  showScreen('home');
+  loadDocTypes(); 
+});
+
+document.getElementById('btn-back-list').addEventListener('click', () => {
+  backToList();
+});
+
+document.getElementById('btn-sync-doctype').addEventListener('click', async (e) => {
+  const btn = e.target;
+  btn.textContent = "Syncing...";
+  btn.disabled = true;
+  
+  const res = await window.api.syncRecords(activeDoctype);
+  alert(res.message);
+  
+  btn.textContent = "Sync This DocType";
+  btn.disabled = false;
+  openDoctypeList(activeDoctype); 
+});
+
+
+// --- USER PROFILE ---
+document.getElementById('btn-profile').addEventListener('click', async () => {
+  showScreen('profile');
+  const user = await window.api.getUserInfo();
+  
+  if (!user) return;
+
+  // Set Avatar & Name
+  const initials = user.full_name ? user.full_name.charAt(0).toUpperCase() : 'U';
+  document.getElementById('profile-initials').textContent = initials;
+  
+  if (user.user_image) {
+    const imgEl = document.getElementById('profile-image');
+    imgEl.src = user.user_image;
+    imgEl.style.display = 'block';
+    document.getElementById('profile-initials').style.display = 'none';
+  }
+
+  document.getElementById('profile-name').textContent = user.full_name;
+  document.getElementById('profile-email').textContent = user.email;
+  document.getElementById('profile-role').textContent = user.role_profile;
+
+  // Populate Accordion Contents
+  if (user.employee) {
+    document.getElementById('profile-employee-details').innerHTML = `
+      <div style="display: flex; justify-content: space-between; margin-bottom: 8px;"><span>Employee ID</span> <strong>${user.employee.employee_id}</strong></div>
+      <div style="display: flex; justify-content: space-between; margin-bottom: 8px;"><span>Designation</span> <strong>${user.employee.designation}</strong></div>
+      <div style="display: flex; justify-content: space-between; margin-bottom: 8px;"><span>Department</span> <strong>${user.employee.department}</strong></div>
+      <div style="display: flex; justify-content: space-between;"><span>Date of Joining</span> <strong>${user.employee.date_of_joining}</strong></div>
+    `;
+    document.getElementById('profile-company-info').innerHTML = `
+      <div style="display: flex; justify-content: space-between;"><span>Company</span> <strong>${user.employee.company}</strong></div>
+    `;
+  } else {
+    document.getElementById('profile-employee-details').innerHTML = `<p>No employee record linked.</p>`;
+    document.getElementById('profile-company-info').innerHTML = `<p>No company info available.</p>`;
+  }
+
+  document.getElementById('profile-login-details').innerHTML = `
+    <div style="display: flex; justify-content: space-between; margin-bottom: 8px;"><span>ERPNext URL</span> <strong>${user.login.url}</strong></div>
+    <div style="display: flex; justify-content: space-between; margin-bottom: 8px;"><span>API Key</span> <strong>${user.login.api_key}</strong></div>
+    <div style="display: flex; justify-content: space-between;"><span>API Secret</span> <strong>${user.login.api_secret}</strong></div>
+  `;
+
+  // Attach Accordion Toggle Logic
+  document.querySelectorAll('.accordion-header').forEach(header => {
+    // Remove old listeners by cloning
+    const newHeader = header.cloneNode(true);
+    header.parentNode.replaceChild(newHeader, header);
+    
+    newHeader.addEventListener('click', () => {
+      const content = newHeader.nextElementSibling;
+      content.classList.toggle('active');
+      newHeader.classList.toggle('active');
+    });
+  });
+});
+
+// Add Logout Logic for the new Profile Logout button
+document.getElementById('btn-logout-profile').addEventListener('click', async () => {
+  await window.api.logout();
+  showScreen('login');
+});
+
+// Redirect from Profile to Settings
+document.getElementById('btn-goto-settings-from-profile').addEventListener('click', () => {
+  previousScreen = 'profile';
+  showScreen('settings');
+});
+
+document.getElementById('btn-profile-back').addEventListener('click', () => {
+  showScreen('home');
+});
+
+// --- INIT ---
+// Call updateGreeting inside your init() function
+async function init() {
+  const isLoggedIn = await window.api.checkLogin();
+  if (isLoggedIn) {
+    showScreen('home');
+    loadDocTypes();
+    await updateGreeting();
+  } else {
+    showScreen('login');
+  }
+}
+
+// --- DROPDOWN MENU LOGIC ---
+const menuBtn = document.getElementById('btn-menu');
+const dropdownMenu = document.getElementById('dropdown-menu');
+
+menuBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  dropdownMenu.style.display = dropdownMenu.style.display === 'none' ? 'flex' : 'none';
+});
+
+// Close menu when clicking outside
+document.addEventListener('click', () => {
+  dropdownMenu.style.display = 'none';
+});
+
+// --- DYNAMIC GREETING (Point 5) ---
+async function updateGreeting() {
+  try {
+    const user = await window.api.getUserInfo();
+    const greetingEl = document.getElementById('greeting-text');
+    
+    const now = new Date();
+    const dateStr = now.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' });
+    
+    if (user && (user.full_name || user.email)) {
+      const displayName = user.full_name ? user.full_name.split(' ')[0] : user.email.split('@')[0];
+      greetingEl.textContent = `Hello, ${displayName} | ${dateStr}`;
+    } else {
+      greetingEl.textContent = `Hello, User | ${dateStr}`;
+    }
+  } catch (error) {
+    console.error("Error fetching greeting:", error);
+    document.getElementById('greeting-text').textContent = `Hello, User | Loading date...`;
+  }
+}
+
+
+init();
