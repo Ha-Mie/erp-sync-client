@@ -34,6 +34,7 @@ var require_database = /* @__PURE__ */ __commonJSMin(((exports, module) => {
     doctype TEXT NOT NULL,
     data TEXT NOT NULL,
     server_name TEXT,
+    is_ready_to_sync INTEGER DEFAULT 0,
     created_at INTEGER NOT NULL
   );
 
@@ -77,7 +78,27 @@ var require_database = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 
   INSERT OR IGNORE INTO settings (key, value) VALUES ('auto_sync', 'false');
 
+  INSERT OR IGNORE INTO settings (key, value) VALUES ('log_retention_days', '7');
+
 `);
+	try {
+		db.exec(`ALTER TABLE records ADD COLUMN is_ready_to_sync INTEGER DEFAULT 0;`);
+		console.log("Successfully added 'is_ready_to_sync' column to the database.");
+	} catch (error) {
+		if (!error.message.includes("duplicate column name")) console.error("Database alter error:", error.message);
+	}
+	try {
+		db.exec(`ALTER TABLE link_cache ADD COLUMN label TEXT;`);
+		console.log("Successfully added 'label' column to link_cache.");
+	} catch (error) {
+		if (!error.message.includes("duplicate column name")) console.error("Database alter error (link_cache):", error.message);
+	}
+	try {
+		db.exec(`ALTER TABLE link_cache ADD COLUMN extra TEXT;`);
+		console.log("Successfully added 'extra' column to link_cache.");
+	} catch (error) {
+		if (!error.message.includes("duplicate column name")) console.error("Database alter error (link_cache extra):", error.message);
+	}
 	module.exports = db;
 }));
 // src/main/ipc.js
@@ -194,11 +215,22 @@ var require_ipc = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 			return [];
 		}
 	});
-	ipcMain.handle("doctypes:link-options", async (_event, { linkDoctype }) => {
+	ipcMain.handle("doctypes:link-options", async (_event, { linkDoctype, filters }) => {
 		try {
-			return db.prepare(`SELECT name FROM link_cache WHERE doctype = ?`).all(linkDoctype).map((d) => ({
+			let cached = db.prepare(`SELECT name, label, extra FROM link_cache WHERE doctype = ?`).all(linkDoctype);
+			if (linkDoctype === "Account" && filters && filters.company && filters.multi_currency === false) {
+				const companyRecord = db.prepare(`SELECT extra FROM link_cache WHERE doctype = 'Company' AND name = ?`).get(filters.company);
+				if (companyRecord && companyRecord.extra) {
+					const companyCurrency = JSON.parse(companyRecord.extra).currency;
+					cached = cached.filter((acc) => {
+						if (!acc.extra) return true;
+						return JSON.parse(acc.extra).currency === companyCurrency;
+					});
+				}
+			}
+			return cached.map((d) => ({
 				value: d.name,
-				label: d.name
+				label: d.label || d.name
 			}));
 		} catch (error) {
 			console.error(`Error reading link cache for ${linkDoctype}:`, error);
@@ -208,12 +240,13 @@ var require_ipc = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	ipcMain.handle("records:create", (_event, { doctype, data }) => {
 		const localId = crypto.randomUUID();
 		const now = Date.now();
-		const insertRecord = db.prepare(`INSERT INTO records (local_id, doctype, data, created_at) VALUES (?, ?, ?, ?)`);
-		const insertOutbox = db.prepare(`INSERT INTO sync_outbox (local_id, doctype, operation, payload, created_at) VALUES (?, ?, 'CREATE', ?, ?)`);
+		const insertRecord = db.prepare(`
+    INSERT INTO records (local_id, doctype, data, is_ready_to_sync, created_at) 
+    VALUES (?, ?, ?, 0, ?)
+  `);
 		db.exec("BEGIN");
 		try {
 			insertRecord.run(localId, doctype, JSON.stringify(data), now);
-			insertOutbox.run(localId, doctype, JSON.stringify(data), now);
 			db.exec("COMMIT");
 		} catch (err) {
 			db.exec("ROLLBACK");
@@ -226,11 +259,26 @@ var require_ipc = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	});
 	ipcMain.handle("records:update", (_event, { localId, doctype, data }) => {
 		const payload = JSON.stringify(data);
-		const outboxItem = db.prepare(`SELECT * FROM sync_outbox WHERE local_id = ?`).get(localId);
 		db.exec("BEGIN");
 		try {
 			db.prepare(`UPDATE records SET data = ? WHERE local_id = ?`).run(payload, localId);
-			if (outboxItem) db.prepare(`UPDATE sync_outbox SET payload = ?, status = 'PENDING', operation = 'UPDATE' WHERE local_id = ?`).run(payload, localId);
+			if (db.prepare(`SELECT * FROM sync_outbox WHERE local_id = ?`).get(localId)) db.prepare(`UPDATE sync_outbox SET payload = ? WHERE local_id = ?`).run(payload, localId);
+			db.exec("COMMIT");
+		} catch (err) {
+			db.exec("ROLLBACK");
+			throw err;
+		}
+		return { success: true };
+	});
+	ipcMain.handle("records:toggle-ready", (_event, { localId, isReady }) => {
+		const record = db.prepare(`SELECT * FROM records WHERE local_id = ?`).get(localId);
+		if (!record) return { success: false };
+		db.exec("BEGIN");
+		try {
+			db.prepare(`UPDATE records SET is_ready_to_sync = ? WHERE local_id = ?`).run(isReady ? 1 : 0, localId);
+			if (isReady) {
+				if (!db.prepare(`SELECT * FROM sync_outbox WHERE local_id = ?`).get(localId)) db.prepare(`INSERT INTO sync_outbox (local_id, doctype, operation, payload, created_at) VALUES (?, ?, 'CREATE', ?, ?)`).run(localId, record.doctype, record.data, Date.now());
+			} else db.prepare(`DELETE FROM sync_outbox WHERE local_id = ?`).run(localId);
 			db.exec("COMMIT");
 		} catch (err) {
 			db.exec("ROLLBACK");
@@ -243,7 +291,9 @@ var require_ipc = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 		db.prepare(`DELETE FROM sync_outbox WHERE local_id = ?`).run(localId);
 		return { success: true };
 	});
-	ipcMain.handle("records:sync", async (_event, targetDoctype = null) => {
+	ipcMain.handle("records:sync", async (_event, payload) => {
+		const targetDoctype = typeof payload === "string" ? payload : payload?.targetDoctype;
+		const localIds = typeof payload === "object" ? payload?.localIds : null;
 		const config = db.prepare(`SELECT * FROM settings`).all();
 		const settings = {};
 		config.forEach((item) => settings[item.key] = item.value);
@@ -253,11 +303,16 @@ var require_ipc = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 			query += ` AND doctype = ?`;
 			params.push(targetDoctype);
 		}
+		if (localIds && localIds.length > 0) {
+			const placeholders = localIds.map(() => "?").join(",");
+			query += ` AND local_id IN (${placeholders})`;
+			params.push(...localIds);
+		}
 		query += ` ORDER BY created_at ASC`;
 		const pending = db.prepare(query).all(...params);
 		if (pending.length === 0) return {
 			success: true,
-			message: "No pending records to sync."
+			message: "No pending records found for this DocType."
 		};
 		let successCount = 0;
 		for (const item of pending) try {
@@ -283,7 +338,7 @@ var require_ipc = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 			let errorMsg = error.message;
 			try {
 				const parsed = JSON.parse(error.message);
-				if (parsed.exc_type === "AuthenticationError") errorMsg = "Authentication failed. Please check your API keys in Settings.";
+				if (parsed.exc_type === "AuthenticationError") errorMsg = "Authentication failed. Please check your API keys.";
 				else if (parsed._server_messages) {
 					const serverMsgs = JSON.parse(parsed._server_messages);
 					errorMsg = JSON.parse(serverMsgs[0]).message;
@@ -292,7 +347,7 @@ var require_ipc = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 			db.prepare(`INSERT INTO error_logs (message, stack, created_at) VALUES (?, ?, ?)`).run(`Sync failed on ${item.doctype}`, errorMsg, Date.now());
 			return {
 				success: false,
-				message: `Sync failed on ${item.doctype}: ${error.message}`
+				message: `Sync failed on ${item.doctype}: ${errorMsg}`
 			};
 		}
 		return {
@@ -346,9 +401,19 @@ var require_ipc = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 				db.prepare(`UPDATE sync_outbox SET status = 'COMPLETED' WHERE id = ?`).run(item.id);
 				db.prepare(`UPDATE records SET server_name = ? WHERE local_id = ?`).run(resData.data.name, item.local_id);
 				console.log(`Auto-sync: Successfully synced ${item.doctype} -> ${resData.data.name}`);
+				db.prepare(`INSERT INTO error_logs (message, stack, created_at) VALUES (?, 'Success', ?)`).run(`Successfully synced ${item.doctype}: ${resData.data.name}`, Date.now());
 			} else {
 				const errorText = await response.text();
 				console.error(`Auto-sync FAILED for ${item.doctype}:`, errorText);
+				let cleanError = errorText;
+				try {
+					const parsed = JSON.parse(errorText);
+					if (parsed._server_messages) {
+						const msgs = JSON.parse(parsed._server_messages);
+						cleanError = JSON.parse(msgs[0]).message;
+					} else if (parsed.exception) cleanError = parsed.exception;
+				} catch (e) {}
+				db.prepare(`INSERT INTO error_logs (message, stack, created_at) VALUES (?, ?, ?)`).run(`Auto-sync rejected by ERPNext for ${item.doctype}`, cleanError, Date.now());
 			}
 		} catch (e) {
 			console.error("Auto-sync failed", e);
@@ -368,19 +433,52 @@ var require_ipc = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 		const settings = {};
 		config.forEach((item) => settings[item.key] = item.value);
 		try {
-			const response = await fetch(`${settings.url}/api/resource/${linkDoctype}?fields=["name"]&limit_page_length=None`, { headers: { "Authorization": `token ${settings.api_key}:${settings.api_secret}` } });
-			if (!response.ok) throw new Error("Network error");
+			let fieldsArr = ["name"];
+			if (linkDoctype === "Employee") fieldsArr.push("employee_name");
+			if (linkDoctype === "Account") fieldsArr.push("account_currency");
+			if (linkDoctype === "Company") fieldsArr.push("default_currency");
+			const fields = JSON.stringify(fieldsArr);
+			const response = await fetch(`${settings.url}/api/resource/${linkDoctype}?fields=${encodeURIComponent(fields)}&limit_page_length=None`, { headers: { "Authorization": `token ${settings.api_key}:${settings.api_secret}` } });
+			if (!response.ok) {
+				const errBody = await response.text();
+				throw new Error(`HTTP ${response.status}: ${errBody.slice(0, 400)}`);
+			}
 			const data = await response.json();
 			db.prepare(`DELETE FROM link_cache WHERE doctype = ?`).run(linkDoctype);
-			const insertStmt = db.prepare(`INSERT INTO link_cache (doctype, name) VALUES (?, ?)`);
+			const insertStmt = db.prepare(`INSERT INTO link_cache (doctype, name, label, extra) VALUES (?, ?, ?, ?)`);
 			db.exec("BEGIN");
-			data.data.forEach((d) => insertStmt.run(linkDoctype, d.name));
+			data.data.forEach((d) => {
+				const displayLabel = d.employee_name ? d.employee_name : d.name;
+				let extraData = null;
+				if (d.account_currency) extraData = JSON.stringify({ currency: d.account_currency });
+				if (d.default_currency) extraData = JSON.stringify({ currency: d.default_currency });
+				insertStmt.run(linkDoctype, d.name, displayLabel, extraData);
+			});
 			db.exec("COMMIT");
 			return {
 				success: true,
 				count: data.data.length
 			};
 		} catch (error) {
+			return {
+				success: false,
+				message: error.message
+			};
+		}
+	});
+	ipcMain.handle("settings:reset-data", () => {
+		try {
+			db.exec("BEGIN");
+			db.prepare(`DELETE FROM records`).run();
+			db.prepare(`DELETE FROM sync_outbox`).run();
+			db.prepare(`DELETE FROM error_logs`).run();
+			db.prepare(`DELETE FROM link_cache`).run();
+			db.prepare(`DELETE FROM schema_cache`).run();
+			db.prepare(`DELETE FROM cleanup_rules`).run();
+			db.exec("COMMIT");
+			return { success: true };
+		} catch (error) {
+			db.exec("ROLLBACK");
 			return {
 				success: false,
 				message: error.message
@@ -492,9 +590,113 @@ var require_ipc = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 			};
 		}
 	});
+	ipcMain.handle("links:sync-all", async () => {
+		const config = db.prepare(`SELECT * FROM settings`).all();
+		const settings = {};
+		config.forEach((item) => settings[item.key] = item.value);
+		if (!settings.url) return {
+			success: false,
+			message: "Not logged in"
+		};
+		const doctypesToSync = [
+			"Company",
+			"Customer",
+			"Customer Group",
+			"Employee",
+			"Supplier",
+			"Supplier Group",
+			"Item",
+			"Item Group",
+			"UOM",
+			"Territory",
+			"Country",
+			"Designation",
+			"Department",
+			"Account",
+			"Sales Person",
+			"Currency"
+		];
+		let successCount = 0;
+		let failedDocs = [];
+		for (const doctype of doctypesToSync) try {
+			let fieldsArr = ["name"];
+			if (doctype === "Employee") fieldsArr.push("employee_name");
+			if (doctype === "Account") fieldsArr.push("account_currency");
+			if (doctype === "Company") fieldsArr.push("default_currency");
+			const fields = JSON.stringify(fieldsArr);
+			const response = await fetch(`${settings.url}/api/resource/${doctype}?fields=${encodeURIComponent(fields)}&limit_page_length=None`, { headers: { "Authorization": `token ${settings.api_key}:${settings.api_secret}` } });
+			if (!response.ok) {
+				const errBody = await response.text();
+				throw new Error(`HTTP ${response.status}: ${errBody.slice(0, 400)}`);
+			}
+			const data = await response.json();
+			db.prepare(`DELETE FROM link_cache WHERE doctype = ?`).run(doctype);
+			const insertStmt = db.prepare(`INSERT INTO link_cache (doctype, name, label, extra) VALUES (?, ?, ?, ?)`);
+			db.exec("BEGIN");
+			data.data.forEach((d) => {
+				const displayLabel = d.employee_name ? d.employee_name : d.name;
+				let extraData = null;
+				if (d.account_currency) extraData = JSON.stringify({ currency: d.account_currency });
+				if (d.default_currency) extraData = JSON.stringify({ currency: d.default_currency });
+				insertStmt.run(doctype, d.name, displayLabel, extraData);
+			});
+			db.exec("COMMIT");
+			successCount++;
+		} catch (error) {
+			console.error(`Failed to auto-sync ${doctype}:`, error.message);
+			failedDocs.push(doctype);
+		}
+		if (failedDocs.length > 0) return {
+			success: true,
+			message: `Synced ${successCount} lists. Failed to sync: ${failedDocs.join(", ")}`
+		};
+		return {
+			success: true,
+			message: `Successfully synced ${successCount} master lists.`
+		};
+	});
+	ipcMain.handle("settings:get-log-retention", () => {
+		const s = db.prepare(`SELECT value FROM settings WHERE key = 'log_retention_days'`).get();
+		return s ? parseInt(s.value) : 7;
+	});
+	ipcMain.handle("settings:set-log-retention", (_event, days) => {
+		db.prepare(`UPDATE settings SET value = ? WHERE key = 'log_retention_days'`).run(days.toString());
+		return { success: true };
+	});
+	function clearOldLogs() {
+		const retentionSetting = db.prepare(`SELECT value FROM settings WHERE key = 'log_retention_days'`).get();
+		const days = retentionSetting ? parseInt(retentionSetting.value) : 7;
+		const cutoff = Date.now() - days * 24 * 60 * 60 * 1e3;
+		const res = db.prepare(`DELETE FROM error_logs WHERE created_at < ?`).run(cutoff);
+		if (res.changes > 0) console.log(`Cleared ${res.changes} old error logs.`);
+	}
+	ipcMain.handle("settings:get-app-info", () => {
+		const url = db.prepare(`SELECT value FROM settings WHERE key = 'url'`).get();
+		return {
+			appName: "ERPNext SyncFlow",
+			client: "Future Medicals",
+			version: "1.0.0",
+			developer: "Buyinza Devp't",
+			whatsapp: "+256 703455638",
+			connectedUrl: url ? url.value : "Not connected"
+		};
+	});
+	ipcMain.handle("settings:save-default", (_event, { key, value }) => {
+		db.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)`).run(`default_${key}`, value);
+		return { success: true };
+	});
+	ipcMain.handle("settings:get-defaults", () => {
+		const rows = db.prepare(`SELECT key, value FROM settings WHERE key LIKE 'default_%'`).all();
+		const defaults = {};
+		rows.forEach((r) => {
+			defaults[r.key.replace("default_", "")] = r.value;
+		});
+		return defaults;
+	});
 	module.exports = {
 		syncAllPending,
-		runCleanup
+		runCleanup,
+		clearOldLogs
 	};
 }));
 // node_modules/electron-squirrel-startup/node_modules/ms/index.js
@@ -1081,7 +1283,7 @@ var require_electron_squirrel_startup = /* @__PURE__ */ __commonJSMin(((exports,
 require_ipc();
 var import_electron_squirrel_startup = /* @__PURE__ */ __toESM(require_electron_squirrel_startup());
 var db = require_database();
-var { syncAllPending, runCleanup } = require_ipc();
+var { syncAllPending, runCleanup, clearOldLogs } = require_ipc();
 if (import_electron_squirrel_startup.default) electron.app.quit();
 var createWindow = () => {
 	new electron.BrowserWindow({
@@ -1095,24 +1297,20 @@ var createWindow = () => {
 		}
 	}).loadURL("http://localhost:5173");
 };
-setInterval(async () => {
-	const autoSyncSetting = db.prepare(`SELECT value FROM settings WHERE key = 'auto_sync'`).get();
-	if (autoSyncSetting && autoSyncSetting.value === "true") {
-		console.log("Auto-syncing...");
-		await syncAllPending();
-	}
-}, 6e4);
 electron.app.whenReady().then(() => {
 	createWindow();
-	setTimeout(runCleanup, 5e3);
+	setTimeout(() => {
+		runCleanup();
+		clearOldLogs();
+	}, 5e3);
 	setInterval(runCleanup, 864e5);
 	setInterval(async () => {
-		const autoSyncSetting = db.prepare(`SELECT value FROM settings WHERE key = 'auto_sync'`).get();
-		if (autoSyncSetting && autoSyncSetting.value === "true") {
-			console.log("Auto-syncing...");
+		const outboxCount = db.prepare(`SELECT count(*) as count FROM sync_outbox WHERE status = 'PENDING'`).get();
+		if (outboxCount.count > 0) {
+			console.log(`[Auto-Sync] Found ${outboxCount.count} pending records. Syncing...`);
 			await syncAllPending();
 		}
-	}, 6e4);
+	}, 3e4);
 	electron.app.on("activate", () => {
 		if (electron.BrowserWindow.getAllWindows().length === 0) createWindow();
 	});

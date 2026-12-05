@@ -1,9 +1,9 @@
 <!doctype html>
 <html>
   <head>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"> -->
     <meta charset="UTF-8" />
-    <title>ERPNext Sync Client</title>
+    <title>ERPNext SyncFlow | Future Medicals</title>
 
     <style>
       @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
@@ -144,8 +144,13 @@
         font-size: 14px;
         display: flex;
         align-items: center;
-        gap: 10px;
+        gap: 12px;
         transition: background 0.15s;
+      }
+
+      #dropdown-menu button i {
+        width: 16px; /* <-- Keeps all icons perfectly aligned */
+        text-align: center;
       }
       
       #dropdown-menu button:hover { 
@@ -153,17 +158,7 @@
         color: var(--primary); 
         transform: none; 
       }
-      
-      /* Add icons to the menu items */
-      #dropdown-menu button::before {
-        font-family: "Font Awesome 6 Free";
-        font-weight: 900;
-      }
-      #btn-profile::before { content: "\f007"; } /* User icon */
-      #btn-master-data::before { content: "\f1c0"; } /* Database icon */
-      #btn-logs::before { content: "\f071"; } /* Warning icon */
-      #btn-settings::before { content: "\f013"; } /* Gear icon */
-      #btn-logout::before { content: "\f2f5"; } /* Logout icon */
+
 
       /* Accordion */
       .accordion-item { border-bottom: 1px solid var(--border); }
@@ -187,13 +182,17 @@
   <body>
     <!-- LOGIN -->
     <div id="login-page">
-      <div class="login-card">
-        <h2 style="text-align:center; color:var(--primary);">ERP Sync</h2>
-        <input id="login-url" placeholder="https://your-site.frappe.cloud" />
-        <input id="login-key" placeholder="API Key" />
-        <input id="login-secret" placeholder="API Secret" type="password" />
-        <button id="btn-login" style="width: 100%;">Connect</button>
-        <p id="login-error" style="color: red; font-size: 13px; text-align: center;"></p>
+      <div class="login-card" style="text-align: center;">
+        <!-- Add your logo image here. Make sure to save the image as 'logo.png' in the 'public' folder! -->
+        <img src="/logo.png" alt="Future Medicals" style="max-width: 200px; margin-bottom: 20px;">
+        <h2 style="color: var(--text-main); margin-bottom: 10px;">ERPNext SyncFlow</h2>
+        <p style="color: var(--text-muted); font-size: 14px; margin-bottom: 30px;">Future Medicals Offline Client</p>
+        
+        <input id="login-url" value="https://future.m.frappe.cloud" placeholder="https://your-site.frappe.cloud" style="text-align: left;" />
+        <input id="login-key" placeholder="API Key" style="text-align: left;" />
+        <input id="login-secret" placeholder="API Secret" type="password" style="text-align: left;" />
+        <button id="btn-login" style="width: 100%;">Connect to Server</button>
+        <p id="login-error" style="color: red; font-size: 13px; margin-top: 15px;"></p>
       </div>
     </div>
 
@@ -208,7 +207,7 @@
             <i class="fas fa-bolt"></i>
           </div>
           <div>
-            <h2 id="header-title" style="margin: 0; font-size: 26px; letter-spacing: -0.5px; color: #0f172a;">Workspace</h2>
+            <h2 id="header-title" style="margin: 0; font-size: 26px; letter-spacing: -0.5px; color: #0f172a;">SyncFlow Workspace</h2>
             <p id="greeting-text" style="margin: 5px 0 0 0; color: #475569; font-size: 15px; font-weight: 500;"></p>
           </div>
         </div>
@@ -218,13 +217,14 @@
             <i class="fas fa-bars"></i> Menu
           </button>
           <div id="dropdown-menu">
-            <button id="btn-profile">My Profile</button>
-            <button id="btn-master-data">Master Data</button>
-            <button id="btn-logs">Error Logs</button>
-            <button id="btn-settings">Settings</button>
+            <button id="btn-profile"><i class="fas fa-user"></i> My Profile</button>
+            <button id="btn-master-data"><i class="fas fa-database"></i> Master Data</button>
+            <button id="btn-logs"><i class="fas fa-exclamation-triangle"></i> Error Logs</button>
+            <button id="btn-settings"><i class="fas fa-cog"></i> Settings</button>
             <hr style="border: 0; border-top: 1px solid var(--border); margin: 5px 0;">
-            <button id="btn-logout" style="color: var(--danger);">Logout</button>
+            <button id="btn-logout" style="color: var(--danger);"><i class="fas fa-sign-out-alt"></i> Logout</button>
           </div>
+
         </div>
         
       </div>
@@ -241,44 +241,35 @@
       </div>
       
       <div class="form-container" style="max-width: 600px; margin: 0 auto;">
-        <!-- Auto Sync -->
-        <div class="form-group" style="display: flex; align-items: center; gap: 10px;">
-          <input type="checkbox" id="setting-auto-sync" style="width: auto;">
-          <label for="setting-auto-sync" style="margin: 0; font-size: 16px;">Enable Background Auto-Sync</label>
-        </div>
+        
+        <h3 style="margin-bottom: 15px; color: #1c2126;">Configuration</h3>
+        
+        <button id="btn-open-defaults" class="btn-secondary" style="width: 100%; justify-content: space-between; padding: 16px 20px; background: white; border: 1px solid var(--border); margin-bottom: 15px;">
+          <div><i class="fas fa-sliders-h" style="margin-right: 10px;"></i> Session Defaults</div>
+          <i class="fas fa-chevron-right"></i>
+        </button>
 
-        <hr style="border: 0; border-top: 1px solid #e5e7eb; margin: 30px 0;">
+        <button id="btn-open-cleanup" class="btn-secondary" style="width: 100%; justify-content: space-between; padding: 16px 20px; background: white; border: 1px solid var(--border); margin-bottom: 15px;">
+          <div><i class="fas fa-clock" style="margin-right: 10px;"></i> Data Retention Rules</div>
+          <i class="fas fa-chevron-right"></i>
+        </button>
 
-        <!-- Cleanup Rules -->
-        <h3 style="margin-bottom: 15px; color: #1c2126;">Data Retention Rules</h3>
-        <p style="color: #6b7280; font-size: 14px; margin-bottom: 20px;">
-          Automatically delete synced records older than a certain number of days to save disk space. (Note: Rules will apply when the app is launched and after every 24 hrs when app is open)
-        </p>
+        <button id="btn-open-logs-settings" class="btn-secondary" style="width: 100%; justify-content: space-between; padding: 16px 20px; background: white; border: 1px solid var(--border); margin-bottom: 15px;">
+          <div><i class="fas fa-file-alt" style="margin-right: 10px;"></i> Logs & Maintenance</div>
+          <i class="fas fa-chevron-right"></i>
+        </button>
 
-        <!-- NEW: Run Cleanup Now Button -->
-        <div style="margin-bottom: 20px;">
-          <button id="btn-run-cleanup" class="btn-secondary" style="width: auto; background: #f59e0b; color: white; border: none;">Run Cleanup Now</button>
-        </div>
+        <button id="btn-open-about" class="btn-secondary" style="width: 100%; justify-content: space-between; padding: 16px 20px; background: white; border: 1px solid var(--border); margin-bottom: 15px;">
+          <div><i class="fas fa-info-circle" style="margin-right: 10px;"></i> About SyncFlow</div>
+          <i class="fas fa-chevron-right"></i>
+        </button>
 
-        <!-- Dynamic Selector Form -->
-        <div style="display: flex; gap: 10px; margin-bottom: 20px; align-items: flex-end; background: #f9fafb; padding: 15px; border-radius: 8px; border: 1px solid #e5e7eb;">
-          <div style="flex: 1;">
-            <label style="font-size: 12px; font-weight: bold; color: #6b7280; text-transform: uppercase;">Select DocType</label>
-            <select id="cleanup-select-doctype" style="margin-top: 5px;">
-              <option value="">-- Choose --</option>
-            </select>
-          </div>
-          <div style="width: 120px;">
-            <label style="font-size: 12px; font-weight: bold; color: #6b7280; text-transform: uppercase;">Days</label>
-            <input type="number" id="cleanup-select-days" placeholder="30" min="1" style="margin-top: 5px;">
-          </div>
-          <button id="btn-add-cleanup-rule" style="height: 42px;">Add Rule</button>
-        </div>
+        <h3 style="margin-top: 30px; margin-bottom: 15px; color: #dc3545;">Danger Zone</h3>
+        <button id="btn-open-danger" class="btn-secondary" style="width: 100%; justify-content: space-between; padding: 16px 20px; background: white; border: 1px solid #fecaca; color: #dc3545;">
+          <div><i class="fas fa-exclamation-triangle" style="margin-right: 10px;"></i> Reset Application Data</div>
+          <i class="fas fa-chevron-right"></i>
+        </button>
 
-        <!-- Active Rules List -->
-        <div id="cleanup-rules-container" style="display: flex; flex-direction: column; gap: 15px;">
-          <!-- Rules will be injected here by JavaScript -->
-        </div>
       </div>
     </div>
 
@@ -381,11 +372,18 @@
       <div class="header">
         <button id="btn-back-home" class="btn-secondary">&larr; Back</button>
         <h2 id="list-title">Records</h2>
-        <div>
-          <button id="btn-sync-doctype" class="btn-success" style="margin-right: 10px;">Sync This DocType</button>
+        <div style="display: flex; gap: 10px;">
+          <button id="btn-mark-selected-ready" class="btn-success" style="display: none;">Mark Selected as Ready</button>
           <button id="btn-new-record">+ Create New</button>
         </div>
       </div>
+
+      <!-- NEW: NOTIFICATION BANNER -->
+      <div id="list-banner" style="max-width: 1000px; margin: 0 auto 15px auto; padding: 8px 15px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 6px; color: #1e40af; font-size: 12px; display: flex; align-items: center; gap: 8px;">
+        <i class="fas fa-info-circle" style="font-size: 10px;"></i>
+        <span style="font-style: italic;">Drafts don't sync automatically. Check the box and click <strong>Mark as Ready</strong> to push them to ERPNext.</span>
+      </div>
+
       <div id="records-list" class="list-container"></div>
     </div>
 
@@ -400,6 +398,131 @@
         <div id="dynamic-form-fields"></div>
       </div>
     </div>
+
+    <!-- ABOUT SCREEN -->
+    <div id="about-screen" class="screen" style="background: #f8fafc;">
+      <div class="header" style="padding: 10px 20px;">
+        <button id="btn-about-back" class="btn-secondary" style="padding: 8px 12px; border-radius: 50%;"><i class="fas fa-arrow-left"></i></button>
+        <h2 style="font-size: 20px;">About</h2>
+        <div style="width: 40px;"></div>
+      </div>
+
+      <div class="form-container" style="max-width: 600px; margin: 20px auto; text-align: center;">
+        <img src="/logo.png" alt="Future Medicals" style="max-width: 200px; margin-bottom: 20px;">
+        
+        <h2 style="margin: 0; font-size: 24px; color: var(--primary);">ERPNext SyncFlow</h2>
+        <p style="color: var(--text-muted); font-size: 16px; margin-top: 5px;">The Offline Client for Future Medicals</p>
+        
+        <hr style="border: 0; border-top: 1px solid #e5e7eb; margin: 30px 0;">
+
+        <div id="about-details" style="text-align: left; font-size: 15px; line-height: 2; color: var(--text-main);">
+          <!-- Injected by JS -->
+        </div>
+        
+        <hr style="border: 0; border-top: 1px solid #e5e7eb; margin: 30px 0;">
+        
+        <p style="font-size: 12px; color: #9ca3af;">© 2026 Future Medicals. All rights reserved.</p>
+      </div>
+    </div>
+
+    <!-- SESSION DEFAULTS SCREEN -->
+    <div id="defaults-screen" class="screen" style="background: #f8fafc;">
+      <div class="header" style="padding: 10px 20px;">
+        <button id="btn-defaults-back" class="btn-secondary" style="padding: 8px 12px; border-radius: 50%;"><i class="fas fa-arrow-left"></i></button>
+        <h2 style="font-size: 20px;">Session Defaults</h2>
+        <div style="width: 40px;"></div>
+      </div>
+
+      <div class="form-container" style="max-width: 600px; margin: 20px auto;">
+        <p style="color: #6b7280; font-size: 14px; margin-bottom: 20px;">
+          Set default values that will be automatically selected on every new form.
+        </p>
+
+        <div class="form-group" style="margin-bottom: 20px;">
+          <label style="font-size: 13px; font-weight: 600; color: var(--text-muted);">Default Company</label>
+          <select id="default-company-select" style="margin-top: 8px; padding: 12px;">
+            <option value="">-- No Default --</option>
+          </select>
+        </div>
+
+        <button id="btn-save-defaults" style="width: 100%;">Save Defaults</button>
+      </div>
+    </div>
+
+    <!-- DATA RETENTION SCREEN -->
+    <div id="cleanup-screen" class="screen" style="background: #f8fafc;">
+      <div class="header" style="padding: 10px 20px;">
+        <button id="btn-cleanup-back" class="btn-secondary" style="padding: 8px 12px; border-radius: 50%;"><i class="fas fa-arrow-left"></i></button>
+        <h2 style="font-size: 20px;">Data Retention</h2>
+        <div style="width: 40px;"></div>
+      </div>
+      <div class="form-container" style="max-width: 800px; margin: 20px auto;">
+        <p style="color: #6b7280; font-size: 14px; margin-bottom: 20px;">
+          Automatically delete synced records older than a certain number of days to save disk space.
+        </p>
+        <div style="display: flex; gap: 10px; margin-bottom: 20px; align-items: flex-end; background: #f9fafb; padding: 15px; border-radius: 8px; border: 1px solid #e5e7eb;">
+          <div style="flex: 1;">
+            <label style="font-size: 12px; font-weight: bold; color: #6b7280; text-transform: uppercase;">Select DocType</label>
+            <select id="cleanup-select-doctype" style="margin-top: 5px;"></select>
+          </div>
+          <div style="width: 120px;">
+            <label style="font-size: 12px; font-weight: bold; color: #6b7280; text-transform: uppercase;">Days</label>
+            <input type="number" id="cleanup-select-days" placeholder="30" min="1" style="margin-top: 5px;">
+          </div>
+          <button id="btn-add-cleanup-rule" style="height: 42px;">Add Rule</button>
+        </div>
+        <div id="cleanup-rules-container" style="display: flex; flex-direction: column; gap: 15px;"></div>
+        <button id="btn-run-cleanup" class="btn-secondary" style="margin-top: 30px; width: auto; background: #f59e0b; color: white; border: none;">Run Cleanup Now</button>
+      </div>
+    </div>
+
+    <!-- LOGS SETTINGS SCREEN -->
+    <div id="logs-settings-screen" class="screen" style="background: #f8fafc;">
+      <div class="header" style="padding: 10px 20px;">
+        <button id="btn-logs-settings-back" class="btn-secondary" style="padding: 8px 12px; border-radius: 50%;"><i class="fas fa-arrow-left"></i></button>
+        <h2 style="font-size: 20px;">Logs & Maintenance</h2>
+        <div style="width: 40px;"></div>
+      </div>
+      <div class="form-container" style="max-width: 600px; margin: 20px auto;">
+        <div class="form-group" style="display: flex; align-items: center; gap: 10px;">
+          <label style="margin: 0; font-size: 16px;">Keep Error Logs for</label>
+          <input type="number" id="setting-log-retention" min="1" value="7" style="width: 80px; padding: 8px; margin: 0;">
+          <label style="margin: 0; font-size: 16px;">days</label>
+        </div>
+      </div>
+    </div>
+
+    <!-- DANGER ZONE SCREEN -->
+    <div id="danger-screen" class="screen" style="background: #f8fafc;">
+      <div class="header" style="padding: 10px 20px;">
+        <button id="btn-danger-back" class="btn-secondary" style="padding: 8px 12px; border-radius: 50%;"><i class="fas fa-arrow-left"></i></button>
+        <h2 style="font-size: 20px; color: #dc3545;">Danger Zone</h2>
+        <div style="width: 40px;"></div>
+      </div>
+      <div class="form-container" style="max-width: 600px; margin: 20px auto; border-color: #fecaca;">
+        <h3 style="margin-bottom: 15px; color: #dc3545;">Reset Application Data</h3>
+        <p style="color: #6b7280; font-size: 14px; margin-bottom: 20px;">
+          Clear all local data (transactions, master data, and caches). This will not delete anything in ERPNext, but it will erase all unsynced offline records on this device.
+        </p>
+        <button id="btn-reset-data" style="background: #dc3545; color: white; border: none; padding: 12px 20px; border-radius: 6px; font-weight: bold; cursor: pointer;">
+          <i class="fas fa-trash-alt"></i> Reset Application Data
+        </button>
+      </div>
+    </div>
+
+    <!-- LOADING OVERLAY -->
+    <div id="loading-overlay" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(255, 255, 255, 0.95); z-index: 9999; flex-direction: column; justify-content: center; align-items: center;">
+      <div style="width: 50px; height: 50px; border: 5px solid #e5e7eb; border-top: 5px solid var(--primary); border-radius: 50%; animation: spin 1s linear infinite; margin-bottom: 20px;"></div>
+      <h2 style="color: var(--text-main); font-size: 20px; margin: 0;">Preparing Offline Workspace...</h2>
+      <p style="color: var(--text-muted); font-size: 14px; margin-top: 10px;">Downloading Master Data. Please wait.</p>
+    </div>
+
+    <style>
+      @keyframes spin {
+        0% { transform: rotate(0deg); }
+        100% { transform: rotate(360deg); }
+      }
+    </style>
 
     <script type="module" src="/src/renderer.js"></script>
   </body>

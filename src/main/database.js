@@ -11,6 +11,7 @@ db.exec(`
     doctype TEXT NOT NULL,
     data TEXT NOT NULL,
     server_name TEXT,
+    is_ready_to_sync INTEGER DEFAULT 0,
     created_at INTEGER NOT NULL
   );
 
@@ -54,6 +55,39 @@ db.exec(`
 
   INSERT OR IGNORE INTO settings (key, value) VALUES ('auto_sync', 'false');
 
+  INSERT OR IGNORE INTO settings (key, value) VALUES ('log_retention_days', '7');
+
 `);
+
+// FORCE ADD COLUMN IF IT DOES NOT EXIST
+try {
+  db.exec(`ALTER TABLE records ADD COLUMN is_ready_to_sync INTEGER DEFAULT 0;`);
+  console.log("Successfully added 'is_ready_to_sync' column to the database.");
+} catch (error) {
+  // If the error is "duplicate column name", it means it already exists, which is fine.
+  if (!error.message.includes("duplicate column name")) {
+    console.error("Database alter error:", error.message);
+  }
+}
+
+// FORCE ADD LABEL COLUMN TO LINK_CACHE
+try {
+  db.exec(`ALTER TABLE link_cache ADD COLUMN label TEXT;`);
+  console.log("Successfully added 'label' column to link_cache.");
+} catch (error) {
+  if (!error.message.includes("duplicate column name")) {
+    console.error("Database alter error (link_cache):", error.message);
+  }
+}
+
+// FORCE ADD EXTRA COLUMN TO LINK_CACHE (For Multi-Currency data)
+try {
+  db.exec(`ALTER TABLE link_cache ADD COLUMN extra TEXT;`);
+  console.log("Successfully added 'extra' column to link_cache.");
+} catch (error) {
+  if (!error.message.includes("duplicate column name")) {
+    console.error("Database alter error (link_cache extra):", error.message);
+  }
+}
 
 module.exports = db;

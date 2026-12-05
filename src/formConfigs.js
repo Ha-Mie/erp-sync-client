@@ -138,12 +138,17 @@ export const formConfigs = {
           { name: "customer", label: "Customer", type: "Link", options: "Customer", required: true },
           { name: "posting_date", label: "Posting Date", type: "Date", required: true },
           { name: "due_date", label: "Due Date", type: "Date", required: false },
-          { name: "company", label: "Company", type: "Link", options: "Company", required: false }
+          { name: "company", label: "Company", type: "Link", options: "Company", required: false },
+          { name: "currency", label: "Currency", type: "Link", options: "Currency", required: false },
+          { name: "debit_to", label: "Debit To (Receivable)", type: "Link", options: "Account", required: true, },
+          { name: "remarks", label: "Remarks", type: "Text", required: true },
         ]
       },
       {
         title: "Items",
-        fields: [{ name: "items", label: "Items Grid", type: "Table", options: "Sales Invoice Item", required: true }]
+        fields: [
+          { name: "items", label: "Items Grid", type: "Table", options: "Sales Invoice Item", required: true }
+        ]
       }
     ]
   },
@@ -187,14 +192,24 @@ export const formConfigs = {
   "Payment Entry": {
     sections: [
       {
-        title: "Payment Details",
+        title: "Payment Details / Accounts",
         fields: [
-          { name: "payment_type", label: "Payment Type", type: "Select", options: "Receive\nPay\nInternal Transfer", required: true },
-          { name: "party_type", label: "Party Type", type: "Select", options: "Customer\nSupplier", required: false },
-          { name: "party", label: "Party", type: "Link", options: "Customer", required: false },
+          { name: "company", label: "Company", type: "Link", options: "Company", required: false },
           { name: "posting_date", label: "Posting Date", type: "Date", required: true },
+          { name: "payment_type", label: "Payment Type", type: "Select", options: "Receive\nPay\nInternal Transfer", required: true },
+          { name: "party_type", label: "Party Type", type: "Select", options: "Customer\nEmployee\nSupplier", required: false },
+          { name: "party", label: "Party", type: "Link", options: "Customer", required: false },
+          { name: "paid_from", label: "Account Paid From", type: "Link", options: "Account", required: true },
+          { name: "paid_to", label: "Account Paid To", type: "Link", options: "Account", required: true },
+        ]
+      },
+      {
+        title: "Amounts / Transaction IDs",
+        fields: [
           { name: "paid_amount", label: "Paid Amount", type: "Currency", required: true },
-          { name: "company", label: "Company", type: "Link", options: "Company", required: false }
+          { name: "paid_amount", label: "Paid Amount", type: "Currency", required: true },
+          { name: "reference_no", label: "Cheque/Ref. No", type: "Data", required: true },
+          { name: "reference_date", label: "Cheque/Ref. Date", type: "Date", required: true },
         ]
       }
     ]
@@ -205,14 +220,28 @@ export const formConfigs = {
       {
         title: "Journal Details",
         fields: [
-          { name: "voucher_type", label: "Voucher Type", type: "Select", options: "Journal Entry\nBank Entry\nCash Entry", required: true },
+          { 
+            name: "voucher_type", 
+            label: "Voucher Type", 
+            type: "Select", 
+            options: "Journal Entry\nInter Company Journal Entry\nBank Entry\nCash Entry\nCredit Card Entry\nDebit Note\nCredit Note\nContra Entry\nExcise Entry\nWrite Off Entry\nOpening Entry\nDepreciation Entry\nExchange Rate Revaluation\nExchange Gain Or Loss\nDeferred Revenue\nDeferred Expense", 
+            required: true 
+          },
           { name: "posting_date", label: "Posting Date", type: "Date", required: true },
-          { name: "company", label: "Company", type: "Link", options: "Company", required: true }
+          { name: "company", label: "Company", type: "Link", options: "Company", required: true },
+          { name: "multi_currency", label: "Multi Currency", type: "Check", default: 0 },
         ]
       },
       {
         title: "Accounts",
         fields: [{ name: "accounts", label: "Account Entries", type: "Table", options: "Journal Entry Account", required: true }]
+      },
+      { title: "",
+        fields: [
+          { name: "cheque_no", label: "Reference Number", type: "Data", required: false },
+          { name: "cheque_date", label: "Reference Date", type: "Date", required: false },
+          { name: "user_remark", label: "User Remark", type: "Data", required: false }
+        ]
       }
     ]
   }

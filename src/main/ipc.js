@@ -138,22 +138,39 @@ ipcMain.handle('doctypes:child-schema', async (_event, childDoctype) => {
 // ==========================================
 // 4. LINK OPTIONS
 // ==========================================
-ipcMain.handle('doctypes:link-options', async (_event, { linkDoctype }) => {
+ipcMain.handle('doctypes:link-options', async (_event, { linkDoctype, filters }) => {
   try {
-    // Read directly from the local SQLite cache
-    // This ensures offline reliability and uses the data downloaded via the Link Manager
-    const cached = db.prepare(`SELECT name FROM link_cache WHERE doctype = ?`).all(linkDoctype);
+    let cached = db.prepare(`SELECT name, label, extra FROM link_cache WHERE doctype = ?`).all(linkDoctype);
     
+    // --- MULTI-CURRENCY FILTER LOGIC ---
+    if (linkDoctype === 'Account' && filters && filters.company && filters.multi_currency === false) {
+      // 1. Get the company's currency
+      const companyRecord = db.prepare(`SELECT extra FROM link_cache WHERE doctype = 'Company' AND name = ?`).get(filters.company);
+      
+      if (companyRecord && companyRecord.extra) {
+        const companyCurrency = JSON.parse(companyRecord.extra).currency;
+        
+        // 2. Filter accounts to only match the company currency
+        cached = cached.filter(acc => {
+          // if (!acc.extra) return false;
+          if (!acc.extra) return true; 
+          const accCurrency = JSON.parse(acc.extra).currency;
+          return accCurrency === companyCurrency;
+        });
+      }
+    }
+
     // Return the options formatted for the <select> dropdown
     return cached.map(d => ({
       value: d.name,
-      label: d.name
+      label: d.label || d.name
     }));
   } catch (error) {
     console.error(`Error reading link cache for ${linkDoctype}:`, error);
     return [];
   }
 });
+
 
 // ==========================================
 // 5. LOCAL RECORDS (DB)
@@ -162,13 +179,14 @@ ipcMain.handle('records:create', (_event, { doctype, data }) => {
   const localId = crypto.randomUUID();
   const now = Date.now();
 
-  const insertRecord = db.prepare(`INSERT INTO records (local_id, doctype, data, created_at) VALUES (?, ?, ?, ?)`);
-  const insertOutbox = db.prepare(`INSERT INTO sync_outbox (local_id, doctype, operation, payload, created_at) VALUES (?, ?, 'CREATE', ?, ?)`);
+  const insertRecord = db.prepare(`
+    INSERT INTO records (local_id, doctype, data, is_ready_to_sync, created_at) 
+    VALUES (?, ?, ?, 0, ?)
+  `);
 
   db.exec('BEGIN');
   try {
     insertRecord.run(localId, doctype, JSON.stringify(data), now);
-    insertOutbox.run(localId, doctype, JSON.stringify(data), now);
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');
@@ -177,19 +195,53 @@ ipcMain.handle('records:create', (_event, { doctype, data }) => {
   return { localId };
 });
 
+
+
 ipcMain.handle('records:list', (_event, doctype) => {
   return db.prepare('SELECT * FROM records WHERE doctype = ? ORDER BY created_at DESC').all(doctype);
 });
 
+
 ipcMain.handle('records:update', (_event, { localId, doctype, data }) => {
   const payload = JSON.stringify(data);
-  const outboxItem = db.prepare(`SELECT * FROM sync_outbox WHERE local_id = ?`).get(localId);
+  
+  db.exec('BEGIN');
+  try {
+    // 1. Update the record
+    db.prepare(`UPDATE records SET data = ? WHERE local_id = ?`).run(payload, localId);
+    
+    // 2. If it's in the outbox, update the outbox payload too
+    const outboxItem = db.prepare(`SELECT * FROM sync_outbox WHERE local_id = ?`).get(localId);
+    if (outboxItem) {
+      db.prepare(`UPDATE sync_outbox SET payload = ? WHERE local_id = ?`).run(payload, localId);
+    }
+    
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  return { success: true };
+});
+
+
+ipcMain.handle('records:toggle-ready', (_event, { localId, isReady }) => {
+  const record = db.prepare(`SELECT * FROM records WHERE local_id = ?`).get(localId);
+  if (!record) return { success: false };
 
   db.exec('BEGIN');
   try {
-    db.prepare(`UPDATE records SET data = ? WHERE local_id = ?`).run(payload, localId);
-    if (outboxItem) {
-      db.prepare(`UPDATE sync_outbox SET payload = ?, status = 'PENDING', operation = 'UPDATE' WHERE local_id = ?`).run(payload, localId);
+    db.prepare(`UPDATE records SET is_ready_to_sync = ? WHERE local_id = ?`).run(isReady ? 1 : 0, localId);
+
+    if (isReady) {
+      const outboxItem = db.prepare(`SELECT * FROM sync_outbox WHERE local_id = ?`).get(localId);
+      if (!outboxItem) {
+        db.prepare(`INSERT INTO sync_outbox (local_id, doctype, operation, payload, created_at) VALUES (?, ?, 'CREATE', ?, ?)`).run(
+          localId, record.doctype, record.data, Date.now()
+        );
+      }
+    } else {
+      db.prepare(`DELETE FROM sync_outbox WHERE local_id = ?`).run(localId);
     }
     db.exec('COMMIT');
   } catch (err) {
@@ -199,16 +251,22 @@ ipcMain.handle('records:update', (_event, { localId, doctype, data }) => {
   return { success: true };
 });
 
+
 ipcMain.handle('records:delete', (_event, localId) => {
   db.prepare(`DELETE FROM records WHERE local_id = ?`).run(localId);
   db.prepare(`DELETE FROM sync_outbox WHERE local_id = ?`).run(localId);
   return { success: true };
 });
 
+
 // ==========================================
 // 6. SYNC
 // ==========================================
-ipcMain.handle('records:sync', async (_event, targetDoctype = null) => {
+ipcMain.handle('records:sync', async (_event, payload) => {
+  // Handle both old calls (string) and new calls (object)
+  const targetDoctype = typeof payload === 'string' ? payload : payload?.targetDoctype;
+  const localIds = typeof payload === 'object' ? payload?.localIds : null;
+
   const config = db.prepare(`SELECT * FROM settings`).all();
   const settings = {};
   config.forEach(item => settings[item.key] = item.value);
@@ -216,15 +274,27 @@ ipcMain.handle('records:sync', async (_event, targetDoctype = null) => {
   let query = `SELECT * FROM sync_outbox WHERE status = 'PENDING'`;
   let params = [];
 
+  // Filter by DocType
   if (targetDoctype) {
     query += ` AND doctype = ?`;
     params.push(targetDoctype);
   }
   
+  // Filter by specific selected IDs
+  if (localIds && localIds.length > 0) {
+    const placeholders = localIds.map(() => '?').join(',');
+    query += ` AND local_id IN (${placeholders})`;
+    params.push(...localIds);
+  }
+  
   query += ` ORDER BY created_at ASC`;
 
   const pending = db.prepare(query).all(...params);
-  if (pending.length === 0) return { success: true, message: "No pending records to sync." };
+  
+  // Clear message if nothing to sync
+  if (pending.length === 0) {
+    return { success: true, message: "No pending records found for this DocType." };
+  }
 
   let successCount = 0;
 
@@ -243,8 +313,6 @@ ipcMain.handle('records:sync', async (_event, targetDoctype = null) => {
         const errorText = await response.text();
         throw new Error(errorText);
       }
-
-      // if (!response.ok) throw new Error(await response.text());
       
       const resData = await response.json();
       
@@ -255,26 +323,25 @@ ipcMain.handle('records:sync', async (_event, targetDoctype = null) => {
       
       successCount++;
     } catch (error) {
-      // Try to parse the JSON error for a cleaner message
       let errorMsg = error.message;
       try {
         const parsed = JSON.parse(error.message);
         if (parsed.exc_type === 'AuthenticationError') {
-          errorMsg = "Authentication failed. Please check your API keys in Settings.";
+          errorMsg = "Authentication failed. Please check your API keys.";
         } else if (parsed._server_messages) {
           const serverMsgs = JSON.parse(parsed._server_messages);
           errorMsg = JSON.parse(serverMsgs[0]).message;
         }
-      } catch (e) {
-        // If it's not JSON, just use the raw message
-      }
+      } catch (e) {}
 
       db.prepare(`INSERT INTO error_logs (message, stack, created_at) VALUES (?, ?, ?)`).run(
         `Sync failed on ${item.doctype}`, 
         errorMsg, 
         Date.now()
       );
-      return { success: false, message: `Sync failed on ${item.doctype}: ${error.message}` };
+      
+      // Stop the whole sync process if one fails
+      return { success: false, message: `Sync failed on ${item.doctype}: ${errorMsg}` };
     }
   }
 
@@ -337,13 +404,39 @@ async function syncAllPending() {
         db.prepare(`UPDATE records SET server_name = ? WHERE local_id = ?`).run(resData.data.name, item.local_id);
 
         console.log(`Auto-sync: Successfully synced ${item.doctype} -> ${resData.data.name}`);
+
+        // NEW: Save success to Error Logs (we use 'Success' as the stack to identify it later)
+        db.prepare(`INSERT INTO error_logs (message, stack, created_at) VALUES (?, 'Success', ?)`).run(
+          `Successfully synced ${item.doctype}: ${resData.data.name}`,
+          Date.now()
+        );
+
       } else {
         const errorText = await response.text(); 
         console.error(`Auto-sync FAILED for ${item.doctype}:`, errorText);
+        
+        // Extract the actual error message if it's JSON
+        let cleanError = errorText;
+        try {
+          const parsed = JSON.parse(errorText);
+          if (parsed._server_messages) {
+            const msgs = JSON.parse(parsed._server_messages);
+            cleanError = JSON.parse(msgs[0]).message;
+          } else if (parsed.exception) {
+            cleanError = parsed.exception;
+          }
+        } catch (e) {}
+
+        // Save to Error Logs so the user sees it
+        db.prepare(`INSERT INTO error_logs (message, stack, created_at) VALUES (?, ?, ?)`).run(
+          `Auto-sync rejected by ERPNext for ${item.doctype}`, 
+          cleanError, 
+          Date.now()
+        );
       }
     } catch (e) {
       console.error("Auto-sync failed", e);
-      // NEW: Save to error logs
+      // Save network errors to Error Logs
       db.prepare(`INSERT INTO error_logs (message, stack, created_at) VALUES (?, ?, ?)`).run(
         `Auto-sync failed on ${item.doctype}`, 
         e.message, 
@@ -352,6 +445,7 @@ async function syncAllPending() {
     }
   }
 }
+
 
 // Add this near your other handlers
 ipcMain.handle('links:get-counts', () => {
@@ -370,21 +464,38 @@ ipcMain.handle('links:sync-doctype', async (_event, linkDoctype) => {
   config.forEach(item => settings[item.key] = item.value);
 
   try {
-    const response = await fetch(`${settings.url}/api/resource/${linkDoctype}?fields=["name"]&limit_page_length=None`, {
+    // Ask for extra fields based on the doctype
+    let fieldsArr = ["name"];
+    if (linkDoctype === 'Employee') fieldsArr.push("employee_name");
+    if (linkDoctype === 'Account') fieldsArr.push("account_currency");
+    if (linkDoctype === 'Company') fieldsArr.push("default_currency");
+    
+    const fields = JSON.stringify(fieldsArr);
+    const response = await fetch(`${settings.url}/api/resource/${linkDoctype}?fields=${encodeURIComponent(fields)}&limit_page_length=None`, {
       headers: { 'Authorization': `token ${settings.api_key}:${settings.api_secret}` }
     });
     
-    if (!response.ok) throw new Error("Network error");
+    if (!response.ok) {
+      const errBody = await response.text();
+      throw new Error(`HTTP ${response.status}: ${errBody.slice(0, 400)}`);
+    }
     
     const data = await response.json();
     
     // Clear existing cache for this doctype to avoid duplicates
     db.prepare(`DELETE FROM link_cache WHERE doctype = ?`).run(linkDoctype);
 
-    // Save new data
-    const insertStmt = db.prepare(`INSERT INTO link_cache (doctype, name) VALUES (?, ?)`);
+    // Save new data with the label and extra currency data
+    const insertStmt = db.prepare(`INSERT INTO link_cache (doctype, name, label, extra) VALUES (?, ?, ?, ?)`);
     db.exec('BEGIN');
-    data.data.forEach(d => insertStmt.run(linkDoctype, d.name));
+    data.data.forEach(d => {
+      const displayLabel = d.employee_name ? d.employee_name : d.name;
+      let extraData = null;
+      if (d.account_currency) extraData = JSON.stringify({ currency: d.account_currency });
+      if (d.default_currency) extraData = JSON.stringify({ currency: d.default_currency });
+      
+      insertStmt.run(linkDoctype, d.name, displayLabel, extraData);
+    });
     db.exec('COMMIT');
 
     return { success: true, count: data.data.length };
@@ -392,6 +503,34 @@ ipcMain.handle('links:sync-doctype', async (_event, linkDoctype) => {
     return { success: false, message: error.message };
   }
 });
+
+
+// ============================================
+// Clear the database on new site login
+// ============================================
+ipcMain.handle('settings:reset-data', () => {
+  try {
+    db.exec('BEGIN');
+    // Delete all transactions and queues
+    db.prepare(`DELETE FROM records`).run();
+    db.prepare(`DELETE FROM sync_outbox`).run();
+    db.prepare(`DELETE FROM error_logs`).run();
+    
+    // Delete all master data and caches
+    db.prepare(`DELETE FROM link_cache`).run();
+    db.prepare(`DELETE FROM schema_cache`).run();
+    
+    // Delete cleanup rules (optional, but good for a fresh start)
+    db.prepare(`DELETE FROM cleanup_rules`).run();
+    
+    db.exec('COMMIT');
+    return { success: true };
+  } catch (error) {
+    db.exec('ROLLBACK');
+    return { success: false, message: error.message };
+  }
+});
+
 
 //=============================================
 // 8. CLEANUP RULES & LOGIC
@@ -554,4 +693,126 @@ ipcMain.handle('user:get-info', async () => {
   }
 });
 
-module.exports = { syncAllPending, runCleanup };
+
+//handler to auto-download masters
+ipcMain.handle('links:sync-all', async () => {
+  const config = db.prepare(`SELECT * FROM settings`).all();
+  const settings = {};
+  config.forEach(item => settings[item.key] = item.value);
+  if (!settings.url) return { success: false, message: "Not logged in" };
+
+  // The essential master data to download on login
+  const doctypesToSync = [
+    "Company", "Customer", "Customer Group", "Employee", "Supplier", "Supplier Group",
+    "Item", "Item Group", "UOM", "Territory", "Country", "Designation", "Department", "Account", "Sales Person", "Currency"
+  ];
+
+  let successCount = 0;
+  let failedDocs = [];
+
+  for (const doctype of doctypesToSync) {
+    try {
+      // Ask for extra fields based on the doctype
+      let fieldsArr = ["name"];
+      if (doctype === 'Employee') fieldsArr.push("employee_name");
+      if (doctype === 'Account') fieldsArr.push("account_currency");
+      if (doctype === 'Company') fieldsArr.push("default_currency");
+      
+      const fields = JSON.stringify(fieldsArr);
+      const response = await fetch(`${settings.url}/api/resource/${doctype}?fields=${encodeURIComponent(fields)}&limit_page_length=None`, {
+        headers: { 'Authorization': `token ${settings.api_key}:${settings.api_secret}` }
+      });
+      
+      if (!response.ok) {
+        const errBody = await response.text();
+        throw new Error(`HTTP ${response.status}: ${errBody.slice(0, 400)}`);
+      }
+      
+      const data = await response.json();
+      
+      db.prepare(`DELETE FROM link_cache WHERE doctype = ?`).run(doctype);
+      
+      const insertStmt = db.prepare(`INSERT INTO link_cache (doctype, name, label, extra) VALUES (?, ?, ?, ?)`);
+      db.exec('BEGIN');
+      data.data.forEach(d => {
+        const displayLabel = d.employee_name ? d.employee_name : d.name;
+        let extraData = null;
+        if (d.account_currency) extraData = JSON.stringify({ currency: d.account_currency });
+        if (d.default_currency) extraData = JSON.stringify({ currency: d.default_currency });
+        
+        insertStmt.run(doctype, d.name, displayLabel, extraData);
+      });
+      db.exec('COMMIT');
+      
+      successCount++;
+    } catch (error) {
+      console.error(`Failed to auto-sync ${doctype}:`, error.message);
+      failedDocs.push(doctype);
+    }
+  }
+
+  if (failedDocs.length > 0) {
+    return { success: true, message: `Synced ${successCount} lists. Failed to sync: ${failedDocs.join(', ')}` };
+  }
+  return { success: true, message: `Successfully synced ${successCount} master lists.` };
+}); 
+
+
+// Clear logs to avoid cloging the database
+// Add this near your other settings handlers
+ipcMain.handle('settings:get-log-retention', () => {
+  const s = db.prepare(`SELECT value FROM settings WHERE key = 'log_retention_days'`).get();
+  return s ? parseInt(s.value) : 7;
+});
+
+ipcMain.handle('settings:set-log-retention', (_event, days) => {
+  db.prepare(`UPDATE settings SET value = ? WHERE key = 'log_retention_days'`).run(days.toString());
+  return { success: true };
+});
+
+// Add this function to clear old logs
+function clearOldLogs() {
+  const retentionSetting = db.prepare(`SELECT value FROM settings WHERE key = 'log_retention_days'`).get();
+  const days = retentionSetting ? parseInt(retentionSetting.value) : 7;
+
+  // Safety check: Never allow less than 1 day
+  const safeDays = days < 1 ? 1 : days; 
+  const cutoff = Date.now() - (days * 24 * 60 * 60 * 1000);
+  
+  const res = db.prepare(`DELETE FROM error_logs WHERE created_at < ?`).run(cutoff);
+  if (res.changes > 0) {
+    console.log(`Cleared ${res.changes} old error logs.`);
+  }
+}
+
+
+// App info
+ipcMain.handle('settings:get-app-info', () => {
+  const url = db.prepare(`SELECT value FROM settings WHERE key = 'url'`).get();
+  return {
+    appName: 'ERPNext SyncFlow',
+    client: 'Future Medicals',
+    version: '1.0.0',
+    developer: "Buyinza Devp't",
+    whatsapp: '+256 703455638',
+    connectedUrl: url ? url.value : 'Not connected'
+  };
+});
+
+// handler to set session defaults
+ipcMain.handle('settings:save-default', (_event, { key, value }) => {
+  db.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)`).run(`default_${key}`, value);
+  return { success: true };
+});
+
+ipcMain.handle('settings:get-defaults', () => {
+  const rows = db.prepare(`SELECT key, value FROM settings WHERE key LIKE 'default_%'`).all();
+  const defaults = {};
+  rows.forEach(r => {
+    defaults[r.key.replace('default_', '')] = r.value;
+  });
+  return defaults;
+});
+
+// Export it so main.js can use it
+module.exports = { syncAllPending, runCleanup, clearOldLogs };

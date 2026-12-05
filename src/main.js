@@ -3,8 +3,9 @@ import { app, BrowserWindow } from 'electron';
 import path from 'node:path';
 import started from 'electron-squirrel-startup';
 const db = require('./main/database');
-// const { syncAllPending } = require('./main/ipc');
-const { syncAllPending, runCleanup } = require('./main/ipc');
+
+// Import all three functions
+const { syncAllPending, runCleanup, clearOldLogs } = require('./main/ipc');
 
 if (started) {
   app.quit();
@@ -31,32 +32,28 @@ const createWindow = () => {
   }
 };
 
-setInterval(async () => {
-  const autoSyncSetting = db.prepare(`SELECT value FROM settings WHERE key = 'auto_sync'`).get();
-  if (autoSyncSetting && autoSyncSetting.value === 'true') {
-    console.log("Auto-syncing...");
-    await syncAllPending();
-  }
-}, 60000); // 60 seconds
-
 app.whenReady().then(() => {
   createWindow();
 
-  // --- CLEANUP JOBS ---
-  // Run cleanup 5 seconds after startup
-  setTimeout(runCleanup, 5000);
+  // --- STARTUP TASKS ---
+  setTimeout(() => {
+    runCleanup();
+    clearOldLogs(); // <-- This clears old error logs on startup
+  }, 5000);
+
+  // --- BACKGROUND JOBS ---
   // Run cleanup every 24 hours
   setInterval(runCleanup, 24 * 60 * 60 * 1000);
 
-  // --- AUTO SYNC JOB ---
+
+  // Auto-sync every 30 seconds
   setInterval(async () => {
-    const autoSyncSetting = db.prepare(`SELECT value FROM settings WHERE key = 'auto_sync'`).get();
-    if (autoSyncSetting && autoSyncSetting.value === 'true') {
-      console.log("Auto-syncing...");
+    const outboxCount = db.prepare(`SELECT count(*) as count FROM sync_outbox WHERE status = 'PENDING'`).get();
+    if (outboxCount.count > 0) {
+      console.log(`[Auto-Sync] Found ${outboxCount.count} pending records. Syncing...`);
       await syncAllPending();
     }
-  }, 60000);
-
+  }, 30000); 
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

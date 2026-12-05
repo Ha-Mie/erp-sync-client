@@ -8,6 +8,7 @@ import { FuseV1Options, FuseVersion } from '@electron/fuses';
 
 const config = {
   packagerConfig: {
+    icon: './icon',
     asar: true,
   },
   rebuildConfig: {},

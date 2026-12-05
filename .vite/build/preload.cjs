@@ -11,8 +11,11 @@ window.api = {
 		data
 	}),
 	listRecords: (doctype) => ipcRenderer.invoke("records:list", doctype),
-	syncRecords: (doctype) => ipcRenderer.invoke("records:sync", doctype),
-	getLinkOptions: (linkDoctype) => ipcRenderer.invoke("doctypes:link-options", { linkDoctype }),
+	syncRecords: (payload) => ipcRenderer.invoke("records:sync", payload),
+	getLinkOptions: (linkDoctype, filters) => ipcRenderer.invoke("doctypes:link-options", {
+		linkDoctype,
+		filters
+	}),
 	deleteRecord: (localId) => ipcRenderer.invoke("records:delete", localId),
 	updateRecord: (localId, doctype, data) => ipcRenderer.invoke("records:update", {
 		localId,
@@ -30,5 +33,14 @@ window.api = {
 	addErrorLog: (data) => ipcRenderer.invoke("logs:add", data),
 	getErrorLogs: () => ipcRenderer.invoke("logs:list"),
 	clearErrorLogs: () => ipcRenderer.invoke("logs:clear"),
-	getUserInfo: () => ipcRenderer.invoke("user:get-info")
+	getUserInfo: () => ipcRenderer.invoke("user:get-info"),
+	resetData: () => ipcRenderer.invoke("settings:reset-data"),
+	getLogRetention: () => ipcRenderer.invoke("settings:get-log-retention"),
+	setLogRetention: (days) => ipcRenderer.invoke("settings:set-log-retention", days),
+	getAppInfo: () => ipcRenderer.invoke("settings:get-app-info"),
+	syncRecords: (data) => ipcRenderer.invoke("records:sync", data),
+	syncAllLinks: () => ipcRenderer.invoke("links:sync-all"),
+	toggleReady: (data) => ipcRenderer.invoke("records:toggle-ready", data),
+	getDefaults: () => ipcRenderer.invoke("settings:get-defaults"),
+	saveDefault: (data) => ipcRenderer.invoke("settings:save-default", data)
 };

@@ -1,3 +1,4 @@
+import '@fortawesome/fontawesome-free/css/all.min.css';
 import { formConfigs } from './formConfigs.js';
 
 const screens = {
@@ -8,13 +9,34 @@ const screens = {
   settings: document.getElementById('settings-screen'),
   linkManager: document.getElementById('link-manager-screen'),
   logs: document.getElementById('logs-screen'),
-  profile: document.getElementById('profile-screen')
+  profile: document.getElementById('profile-screen'),
+  about: document.getElementById('about-screen'),
+  defaults: document.getElementById('defaults-screen'),
+  cleanup: document.getElementById('cleanup-screen'),
+  logsSettings: document.getElementById('logs-settings-screen'),
+  danger: document.getElementById('danger-screen')
 };
 
 let activeDoctype = null;
 let activeSchema = [];
 let activeLocalId = null;
 let previousScreen = 'home';
+
+// --- GLOBAL DOCTYPE CONFIGURATION ---
+const appDocConfig = {
+  "Customer": { label: "Customer", icon: "fa-user-tie", color: "#3b82f6" },
+  "Supplier": { label: "Supplier", icon: "fa-truck", color: "#8b5cf6" },
+  "Item": { label: "Item", icon: "fa-box-open", color: "#f59e0b" },
+  "Quotation": { label: "Quotation", icon: "fa-file-signature", color: "#0ea5e9" },
+  "Sales Order": { label: "Sales Order", icon: "fa-shopping-cart", color: "#10b981" },
+  "Sales Invoice": { label: "Sales Invoice", icon: "fa-file-invoice-dollar", color: "#059669" },
+  "Delivery Note": { label: "Delivery Note", icon: "fa-shipping-fast", color: "#f97316" },
+  "Purchase Order": { label: "Purchase Order", icon: "fa-clipboard-list", color: "#d946ef" },
+  "Purchase Receipt": { label: "Goods Received Note (GRN)", icon: "fa-dolly", color: "#14b8a6" }, 
+  "Purchase Invoice": { label: "Purchase Invoice", icon: "fa-file-invoice", color: "#ef4444" },
+  "Payment Entry": { label: "Payment Entry", icon: "fa-money-check-alt", color: "#22c55e" },
+  "Journal Entry": { label: "Journal Entry", icon: "fa-book", color: "#6366f1" }
+};
 
 // --- ROUTING ---
 function showScreen(screenName) {
@@ -34,9 +56,18 @@ document.getElementById('btn-login').addEventListener('click', async () => {
   const secret = document.getElementById('login-secret').value;
   
   const res = await window.api.login({ url, apiKey: key, apiSecret: secret });
+  
   if (res.success) {
+    const overlay = document.getElementById('loading-overlay');
+    overlay.style.display = 'flex';
+    
+    const syncRes = await window.api.syncAllLinks();
+    console.log(syncRes.message);
+
+    overlay.style.display = 'none';
     showScreen('home');
     loadDocTypes();
+    await updateGreeting();
   } else {
     document.getElementById('login-error').textContent = res.message;
   }
@@ -48,17 +79,17 @@ document.getElementById('btn-logout').addEventListener('click', async () => {
 });
 
 // --- SETTINGS & LINK MANAGER ---
-document.getElementById('btn-settings').addEventListener('click', async () => {
+document.getElementById('btn-settings').addEventListener('click', () => {
   previousScreen = 'home';
   showScreen('settings');
-  const isAutoSync = await window.api.getAutoSync();
-  document.getElementById('setting-auto-sync').checked = isAutoSync;
-  
-  // Load the retention rules UI
-  await loadCleanupRules();
 });
 
-// NEW FUNCTION: Load and render the retention rules
+
+document.getElementById('setting-log-retention').addEventListener('change', async (e) => {
+  const days = parseInt(e.target.value) || 7;
+  await window.api.setLogRetention(days);
+});
+
 async function loadCleanupRules() {
   const container = document.getElementById('cleanup-rules-container');
   const selectEl = document.getElementById('cleanup-select-doctype');
@@ -68,29 +99,25 @@ async function loadCleanupRules() {
   
   container.innerHTML = '<p>Loading...</p>';
   
-  // 1. Fetch all available DocTypes from the app (same list used for the Workspace)
-  const myDocuments = ["Customer", "Item", "Sales Invoice", "Supplier", "Quotation", "Sales Order"]; 
-  // (You can add more here later)
-  
-  // 2. Fetch existing rules
+  const myDocuments = Object.keys(appDocConfig);
   const existingRules = await window.api.getCleanupRules();
   const rulesMap = {};
   existingRules.forEach(r => rulesMap[r.doctype] = r.days);
   
-  // 3. Populate the Dropdown (Only show DocTypes that DON'T have a rule yet)
   const availableDocs = myDocuments.filter(dt => !rulesMap[dt]);
   selectEl.innerHTML = `<option value="">-- Choose --</option>` + 
-    availableDocs.map(dt => `<option value="${dt}">${dt}</option>`).join('');
+    availableDocs.map(dt => `<option value="${dt}">${appDocConfig[dt].label}</option>`).join('');
 
-  // 4. Render the existing rules list
   if (existingRules.length === 0) {
     container.innerHTML = '<p style="color: #6b7280; font-size: 14px;">No rules set. Records are kept forever.</p>';
   } else {
     container.innerHTML = existingRules.map(rule => {
       const inputId = `cleanup-days-${rule.doctype.replace(/\s/g, '')}`;
+      const labelName = appDocConfig[rule.doctype] ? appDocConfig[rule.doctype].label : rule.doctype;
+      
       return `
         <div style="display: flex; justify-content: space-between; align-items: center; padding: 15px; border: 1px solid #e5e7eb; border-radius: 8px; background: #fff;">
-          <strong style="font-size: 15px;">${rule.doctype}</strong>
+          <strong style="font-size: 15px;">${labelName}</strong>
           <div style="display: flex; align-items: center; gap: 10px;">
             <label style="font-size: 13px; color: #6b7280; margin: 0;">Delete after</label>
             <input type="number" id="${inputId}" value="${rule.days}" min="1" style="width: 80px; margin: 0; padding: 6px;">
@@ -103,7 +130,6 @@ async function loadCleanupRules() {
     }).join('');
   }
 
-  // 5. Handle "Add Rule" Click
   addBtn.onclick = async () => {
     const selectedDoctype = selectEl.value;
     const daysVal = daysEl.value;
@@ -114,11 +140,10 @@ async function loadCleanupRules() {
     }
     
     await window.api.saveCleanupRule({ doctype: selectedDoctype, days: parseInt(daysVal) });
-    daysEl.value = ''; // Clear the input
-    await loadCleanupRules(); // Refresh the UI
+    daysEl.value = '';
+    await loadCleanupRules();
   };
 
-  // 6. Handle "Update Rule" Click
   document.querySelectorAll('.btn-update-rule').forEach(btn => {
     btn.addEventListener('click', async (e) => {
       const doctype = e.target.getAttribute('data-doctype');
@@ -131,21 +156,17 @@ async function loadCleanupRules() {
     });
   });
 
-  // 7. Handle "Remove Rule" Click (which deletes the rule, meaning "Keep Forever")
   document.querySelectorAll('.btn-remove-rule').forEach(btn => {
     btn.addEventListener('click', async (e) => {
       const doctype = e.target.getAttribute('data-doctype');
       if (confirm(`Stop auto-deleting ${doctype}? They will be kept forever.`)) {
         await window.api.saveCleanupRule({ doctype, days: null });
-        await loadCleanupRules(); // Refresh the UI
+        await loadCleanupRules();
       }
     });
   });
 
-  // 8. Handle "Clean Up Now" Button Click (Triggers the delete rule function at ago)
-  // NEW: Handle "Run Cleanup Now" Click
   runBtn.onclick = async () => {
-    // Check if there are rules in the UI
     const existingRules = await window.api.getCleanupRules();
     if (existingRules.length === 0) {
       alert("No cleanup rules found. Please add a rule below first.");
@@ -159,7 +180,7 @@ async function loadCleanupRules() {
     const res = await window.api.runCleanupNow();
     
     if (res.success) {
-      alert("Cleanup finished! Check the terminal to see what was deleted.");
+      alert("Cleanup finished! Check the Error Log List to see what was deleted.");
     } else {
       alert(res.message);
     }
@@ -172,12 +193,7 @@ async function loadCleanupRules() {
 }
 
 document.getElementById('btn-settings-back').addEventListener('click', () => {
-  // showScreen('home');
   showScreen(previousScreen);
-});
-
-document.getElementById('setting-auto-sync').addEventListener('change', async (e) => {
-  await window.api.setAutoSync(e.target.checked);
 });
 
 document.getElementById('btn-master-data').addEventListener('click', async () => {
@@ -196,19 +212,9 @@ async function loadLinkManager() {
   const counts = await window.api.getLinkCounts();
   
   const doctypesToManage = [
-    "Customer",
-    "Customer Group",
-    "Supplier",
-    "Supplier Group",
-    "Item",
-    "Item Group",
-    "UOM",
-    "Territory",
-    "Company",
-    "Designation",
-    "Department",
-    "Country",
-    "Account"
+    "Customer", "Customer Group", "Employee", "Supplier", "Supplier Group",
+    "Item", "Item Group", "UOM", "Territory", "Company", "Designation", 
+    "Department", "Country", "Account", "Sales Person", "Currency"
   ];
   
   listContainer.innerHTML = doctypesToManage.map(dt => {
@@ -250,26 +256,8 @@ async function loadDocTypes() {
   const grid = document.getElementById('doctype-grid');
   grid.innerHTML = '';
   
-  const docConfig = {
-    "Customer": { label: "Customer", icon: "fa-user-tie", color: "#3b82f6" },
-    "Supplier": { label: "Supplier", icon: "fa-truck", color: "#8b5cf6" },
-    "Item": { label: "Item", icon: "fa-box-open", color: "#f59e0b" },
-    "Quotation": { label: "Quotation", icon: "fa-file-signature", color: "#0ea5e9" },
-    "Sales Order": { label: "Sales Order", icon: "fa-shopping-cart", color: "#10b981" },
-    "Sales Invoice": { label: "Sales Invoice", icon: "fa-file-invoice-dollar", color: "#059669" },
-    "Delivery Note": { label: "Delivery Note", icon: "fa-shipping-fast", color: "#f97316" },
-    "Purchase Order": { label: "Purchase Order", icon: "fa-clipboard-list", color: "#d946ef" },
-    
-    // CUSTOM LABEL FOR PURCHASE RECEIPT
-    "Purchase Receipt": { label: "Goods Received Note", icon: "fa-dolly", color: "#14b8a6" }, 
-    
-    "Purchase Invoice": { label: "Purchase Invoice", icon: "fa-file-invoice", color: "#ef4444" },
-    "Payment Entry": { label: "Payment Entry", icon: "fa-money-check-alt", color: "#22c55e" },
-    "Journal Entry": { label: "Journal Entry", icon: "fa-book", color: "#6366f1" }
-  };
-  
-  Object.keys(docConfig).forEach(dt => {
-    const config = docConfig[dt];
+  Object.keys(appDocConfig).forEach(dt => {
+    const config = appDocConfig[dt];
     const card = document.createElement('div');
     card.className = 'doctype-card';
     card.innerHTML = `
@@ -278,22 +266,23 @@ async function loadDocTypes() {
       </div>
       <span>${config.label}</span>
     `;
-    // We still pass the REAL doctype "Purchase Receipt" to the click handler
     card.onclick = () => openDoctypeList(dt);
     grid.appendChild(card);
   });
 }
 
-
 // --- LIST VIEW ---
+let selectedRecords = new Set();
+
 async function openDoctypeList(doctype) {
   activeDoctype = doctype;
+  selectedRecords.clear();
+  document.getElementById('btn-mark-selected-ready').style.display = 'none';
 
   const docConfig = { "Purchase Receipt": "Goods Received Note" };
-  document.getElementById('list-title').textContent = docConfig[doctype] || doctype
-
+  document.getElementById('list-title').textContent = docConfig[doctype] || doctype;
   showScreen('list');
-  
+
   const records = await window.api.listRecords(doctype);
   const listContainer = document.getElementById('records-list');
   
@@ -305,28 +294,105 @@ async function openDoctypeList(doctype) {
   listContainer.innerHTML = records.map(r => {
     const data = JSON.parse(r.data);
     const isSynced = !!r.server_name;
+    const isReady = r.is_ready_to_sync === 1;
     
     let title = r.server_name || data.customer_name || data.item_name || data.item_code || data.title || data.name || data.subject || data.customer || r.local_id;
     let subtitle = data.customer_type || data.item_group || data.customer || data.email_id || '';
     
-    const clickAttr = `onclick="window.openRecordForm('${r.local_id}', ${isSynced})"`;
-    
+    let statusBadge = '';
+    if (isSynced) statusBadge = `<span class="badge synced">Synced</span>`;
+    else if (isReady) statusBadge = `<span class="badge pending">Ready to Sync</span>`;
+    else statusBadge = `<span class="badge" style="background:#e2e8f0; color:#475569;">Draft</span>`;
+
+    const checkboxHTML = (!isSynced && !isReady)
+      ? `<input type="checkbox" class="row-selector" data-id="${r.local_id}" style="width: auto; margin-right: 15px; cursor: pointer;">` 
+      : `<div style="width: 16px; margin-right: 15px;"></div>`;
+
     return `
-      <div class="list-row" style="cursor: pointer;" ${clickAttr}>
-        <div>
-          <strong style="font-size: 15px;">${title}</strong>
-          <div style="font-size: 13px; color: #687178; margin-top: 4px;">${subtitle}</div>
+      <div class="list-row" style="cursor: pointer; align-items: center;" onclick="window.openRecordForm('${r.local_id}', ${isSynced})">
+        <div style="display: flex; align-items: center; flex: 1;">
+          ${checkboxHTML}
+          <div>
+            <strong style="font-size: 15px;">${title}</strong>
+            <div style="font-size: 13px; color: #687178; margin-top: 4px;">${subtitle}</div>
+          </div>
         </div>
         <div style="text-align: right;">
-          <span class="badge ${isSynced ? 'synced' : 'pending'}">
-            ${isSynced ? 'Synced' : 'Pending'}
-          </span>
+          ${statusBadge}
           <div style="font-size: 11px; color: #999; margin-top: 6px;">${new Date(r.created_at).toLocaleString()}</div>
         </div>
       </div>
     `;
   }).join('');
+
+  document.querySelectorAll('.row-selector').forEach(cb => {
+    cb.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const id = cb.getAttribute('data-id');
+      if (cb.checked) selectedRecords.add(id);
+      else selectedRecords.delete(id);
+      
+      const markBtn = document.getElementById('btn-mark-selected-ready');
+      markBtn.style.display = selectedRecords.size > 0 ? 'block' : 'none';
+    });
+  });
 }
+
+// --- NEW: SILENT REFRESH FUNCTION ---
+async function refreshListSilently(doctype) {
+  const records = await window.api.listRecords(doctype);
+  const listContainer = document.getElementById('records-list');
+  
+  if (records.length === 0) return;
+
+  if (listContainer.children.length !== records.length) {
+    openDoctypeList(doctype);
+    return;
+  }
+
+  records.forEach((r, index) => {
+    const row = listContainer.children[index];
+    if (!row) return;
+
+    const isSynced = !!r.server_name;
+    const isReady = r.is_ready_to_sync === 1;
+
+    const badgeEl = row.querySelector('.badge');
+    const checkboxEl = row.querySelector('.row-selector');
+
+    if (badgeEl) {
+      if (isSynced) {
+        badgeEl.className = 'badge synced';
+        badgeEl.textContent = 'Synced';
+      } else if (isReady) {
+        badgeEl.className = 'badge pending';
+        badgeEl.textContent = 'Ready to Sync';
+      } else {
+        badgeEl.className = 'badge';
+        badgeEl.style.background = '#e2e8f0';
+        badgeEl.style.color = '#475569';
+        badgeEl.textContent = 'Draft';
+      }
+    }
+
+    if (checkboxEl) {
+      if (isSynced || isReady) {
+        checkboxEl.style.display = 'none';
+      } else {
+        checkboxEl.style.display = 'block';
+      }
+    }
+  });
+}
+
+// The button to mark selected records as ready
+document.getElementById('btn-mark-selected-ready').addEventListener('click', async () => {
+  const idsToSync = Array.from(selectedRecords);
+  for (const id of idsToSync) {
+    await window.api.toggleReady({ localId: id, isReady: true });
+  }
+  openDoctypeList(activeDoctype);
+});
 
 // --- HELPER: RENDER SINGLE FIELD ---
 function renderSingleField(field, existingData) {
@@ -392,7 +458,8 @@ async function attachFormListeners(existingData = {}) {
       const selectEl = document.getElementById(`field-${fieldName}`);
       if (selectEl) {
         const options = await window.api.getLinkOptions(field.options, '');
-        const currentVal = existingData[fieldName] || '';
+        // const currentVal = existingData[fieldName] || '';
+        const currentVal = existingData[fieldName] || field.default || '';
         let optsHTML = `<option value="">Select...</option>`;
         options.forEach(opt => {
           optsHTML += `<option value="${opt.value}" ${opt.value === currentVal ? 'selected' : ''}>${opt.label}</option>`;
@@ -402,39 +469,72 @@ async function attachFormListeners(existingData = {}) {
     }
   }
 
+  // 1b. Attach listeners to Company and Multi-Currency to refresh Account dropdowns
+  const companyField = document.getElementById('field-company');
+  const multiCurrencyField = document.getElementById('field-multi_currency');
+
+  const refreshAccountRows = () => {
+    const compVal = companyField ? companyField.value : '';
+    const isMulti = multiCurrencyField ? multiCurrencyField.checked : false;
+
+    document.querySelectorAll('.child-input[data-field="account"]').forEach(select => {
+      const currentVal = select.value; // Preserve selection
+      select.innerHTML = `<option value="">Loading...</option>`; 
+
+      window.api.getLinkOptions('Account', { company: compVal, multi_currency: isMulti }).then(options => {
+        let optsHTML = `<option value="">Select...</option>`;
+        options.forEach(opt => {
+          optsHTML += `<option value="${opt.value}" ${opt.value === currentVal ? 'selected' : ''}>${opt.label}</option>`;
+        });
+        select.innerHTML = optsHTML;
+      });
+    });
+  };
+
+  if (companyField) companyField.addEventListener('change', refreshAccountRows);
+  if (multiCurrencyField) multiCurrencyField.addEventListener('change', refreshAccountRows);
+
   // 2. Attach Child Table Add Row
-    // 2. Attach Child Table "Add Row"
   document.querySelectorAll('.btn-add-row').forEach(btn => {
     btn.addEventListener('click', (e) => {
       const fieldname = e.target.getAttribute('data-field');
       const tableBody = document.getElementById(`table-body-${fieldname}`);
-      const parentDoctype = activeDoctype; // e.g., "Purchase Receipt" or "Journal Entry"
+      const parentDoctype = activeDoctype; 
       
-      // SMART FIELDS: Define the exact columns for each child table
       let fieldsToRender = [];
       
       if (parentDoctype === 'Journal Entry') {
         fieldsToRender = [
           { fieldname: 'account', label: 'Account', fieldtype: 'Link', options: 'Account' },
+          { fieldname: 'party_type', label: 'Party Type', fieldtype: 'Select', options: 'Customer\nSupplier\nEmployee' },
+          { fieldname: 'party', label: 'Party', fieldtype: 'Link', options: 'Customer' },
           { fieldname: 'debit_in_account_currency', label: 'Debit', fieldtype: 'Currency' },
           { fieldname: 'credit_in_account_currency', label: 'Credit', fieldtype: 'Currency' }
         ];
       } else if (parentDoctype === 'Payment Entry') {
-         // Payment entry doesn't usually have a child table in the same way, but just in case:
          fieldsToRender = [
           { fieldname: 'account', label: 'Account', fieldtype: 'Link', options: 'Account' },
           { fieldname: 'amount', label: 'Amount', fieldtype: 'Currency' }
         ];
       } else {
-        // Default for Sales/Purchase Invoices, Orders, GRNs
         fieldsToRender = [
           { fieldname: 'item_code', label: 'Item Code', fieldtype: 'Link', options: 'Item' },
           { fieldname: 'qty', label: 'Quantity', fieldtype: 'Float' },
           { fieldname: 'rate', label: 'Rate', fieldtype: 'Currency' }
         ];
+
+        if (parentDoctype === 'Sales Invoice') {
+          fieldsToRender.push({ 
+            fieldname: 'custom_sales_partner', 
+            label: 'Rep', 
+            fieldtype: 'Link', 
+            options: 'Sales Person' 
+          });
+        }
       }
 
-      const rowId = `row-${Date.now()}`;
+      // const rowId = `row-${Date.now()}`;
+      const rowId = `row-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
       let rowHTML = `<div id="${rowId}" style="display: flex; gap: 10px; margin-bottom: 10px; align-items: flex-end; background: white; padding: 10px; border: 1px solid #ddd; border-radius: 4px;">`;
       
       for (const childField of fieldsToRender) {
@@ -445,22 +545,52 @@ async function attachFormListeners(existingData = {}) {
           rowHTML += `<select class="child-input" data-field="${childField.fieldname}" style="margin: 0; padding: 5px; font-size: 12px; width: 100%; box-sizing: border-box;">
                          <option value="">Loading...</option>
                        </select>`;
+        } else if (childField.fieldtype === 'Select') {
+          const opts = (childField.options || '').split('\n');
+          let selectHTML = `<select class="child-input" data-field="${childField.fieldname}" style="margin: 0; padding: 5px; font-size: 12px; width: 100%; box-sizing: border-box;"><option value="">Select...</option>`;
+          opts.forEach(o => { if(o.trim()) selectHTML += `<option value="${o.trim()}">${o.trim()}</option>`; });
+          selectHTML += `</select>`;
+          rowHTML += selectHTML;
         } else {
           rowHTML += `<input type="text" class="child-input" data-field="${childField.fieldname}" placeholder="${childField.label}" style="margin: 0; padding: 5px; font-size: 12px; width: 100%; box-sizing: border-box;">`;
         }
         rowHTML += `</div>`;
       }
+
+      // for (const childField of fieldsToRender) {
+      //   rowHTML += `<div style="flex: 1;">`;
+      //   rowHTML += `<label style="font-size: 11px; color: #666; display: block; margin-bottom: 4px;">${childField.label}</label>`;
+        
+      //   if (childField.fieldtype === 'Link') {
+      //     rowHTML += `<select class="child-input" data-field="${childField.fieldname}" style="margin: 0; padding: 5px; font-size: 12px; width: 100%; box-sizing: border-box;">
+      //                    <option value="">Loading...</option>
+      //                  </select>`;
+      //   } else {
+      //     rowHTML += `<input type="text" class="child-input" data-field="${childField.fieldname}" placeholder="${childField.label}" style="margin: 0; padding: 5px; font-size: 12px; width: 100%; box-sizing: border-box;">`;
+      //   }
+      //   rowHTML += `</div>`;
+      // }
       
       rowHTML += `<button type="button" class="btn-remove-row" style="background: #dc3545; padding: 5px 10px; width: auto; margin: 0; height: 30px;">X</button></div>`;
       
       tableBody.insertAdjacentHTML('beforeend', rowHTML);
       
-      // Load Link options (Item or Account)
       for (const childField of fieldsToRender) {
         if (childField.fieldtype === 'Link') {
           const childSelect = document.querySelector(`#${rowId} .child-input[data-field="${childField.fieldname}"]`);
           if (childSelect) {
-            window.api.getLinkOptions(childField.options, '').then(options => {
+            // FETCH PARENT FORM VALUES FOR FILTERING
+            let parentFilters = null;
+            if (childField.fieldname === 'account') {
+              const compEl = document.getElementById('field-company');
+              const mcEl = document.getElementById('field-multi_currency');
+              parentFilters = {
+                company: compEl ? compEl.value : '',
+                multi_currency: mcEl ? mcEl.checked : false
+              };
+            }
+
+            window.api.getLinkOptions(childField.options, parentFilters).then(options => {
               let optsHTML = `<option value="">Select...</option>`;
               options.forEach(opt => { optsHTML += `<option value="${opt.value}">${opt.label}</option>`; });
               childSelect.innerHTML = optsHTML;
@@ -468,14 +598,32 @@ async function attachFormListeners(existingData = {}) {
           }
         }
       }
+
+      // --- NEW: Make Party field depend on Party Type ---
+      const partyTypeSelect = document.querySelector(`#${rowId} .child-input[data-field="party_type"]`);
+      const partySelect = document.querySelector(`#${rowId} .child-input[data-field="party"]`);
+
+      if (partyTypeSelect && partySelect) {
+        partyTypeSelect.addEventListener('change', async (e) => {
+          const selectedType = e.target.value;
+          partySelect.innerHTML = `<option value="">Loading...</option>`;
+          
+          if (selectedType) {
+            const options = await window.api.getLinkOptions(selectedType, '');
+            let optsHTML = `<option value="">Select...</option>`;
+            options.forEach(opt => { optsHTML += `<option value="${opt.value}">${opt.label}</option>`; });
+            partySelect.innerHTML = optsHTML;
+          } else {
+            partySelect.innerHTML = `<option value="">Select Party Type first...</option>`;
+          }
+        });
+      }
       
       document.querySelector(`#${rowId} .btn-remove-row`).addEventListener('click', () => {
         document.getElementById(rowId).remove();
       });
     });
   });
-
-
 
   // 3. Pre-fill Child Table
   for (const field of activeSchema) {
@@ -486,10 +634,12 @@ async function attachFormListeners(existingData = {}) {
       const tableBody = document.getElementById(`table-body-${fieldName}`);
       const rows = existingData[fieldName];
       
-      let fieldsToRender = [];
+            let fieldsToRender = [];
       if (activeDoctype === 'Journal Entry') {
         fieldsToRender = [
           { fieldname: 'account', label: 'Account', fieldtype: 'Link', options: 'Account' },
+          { fieldname: 'party_type', label: 'Party Type', fieldtype: 'Select', options: 'Customer\nSupplier\nEmployee' },
+          { fieldname: 'party', label: 'Party', fieldtype: 'Link', options: 'Customer' },
           { fieldname: 'debit_in_account_currency', label: 'Debit', fieldtype: 'Currency' },
           { fieldname: 'credit_in_account_currency', label: 'Credit', fieldtype: 'Currency' } 
         ];
@@ -499,10 +649,20 @@ async function attachFormListeners(existingData = {}) {
           { fieldname: 'qty', label: 'Quantity', fieldtype: 'Float' },
           { fieldname: 'rate', label: 'Rate', fieldtype: 'Currency' }
         ];
+
+        if (activeDoctype === 'Sales Invoice') {
+          fieldsToRender.push({ 
+            fieldname: 'custom_sales_partner', 
+            label: 'Rep', 
+            fieldtype: 'Link', 
+            options: 'Sales Person' 
+          });
+        }
       }
 
       for (const rowData of rows) {
-        const rowId = `row-${Date.now()}`;
+        // const rowId = `row-${Date.now()}`;
+        const rowId = `row-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
         let rowHTML = `<div id="${rowId}" style="display: flex; gap: 10px; margin-bottom: 10px; align-items: flex-end; background: white; padding: 10px; border: 1px solid #ddd; border-radius: 4px;">`;
         
         for (const childField of fieldsToRender) {
@@ -512,6 +672,12 @@ async function attachFormListeners(existingData = {}) {
           
           if (childField.fieldtype === 'Link') {
             rowHTML += `<select class="child-input" data-field="${childField.fieldname}" style="margin: 0; padding: 5px; font-size: 12px; width: 100%; box-sizing: border-box;"><option value="${val}">${val || 'Loading...'}</option></select>`;
+          } else if (childField.fieldtype === 'Select') {
+            const opts = (childField.options || '').split('\n');
+            let selectHTML = `<select class="child-input" data-field="${childField.fieldname}" style="margin: 0; padding: 5px; font-size: 12px; width: 100%; box-sizing: border-box;"><option value="">Select...</option>`;
+            opts.forEach(o => { if(o.trim()) selectHTML += `<option value="${o.trim()}" ${o.trim() === val ? 'selected' : ''}>${o.trim()}</option>`; });
+            selectHTML += `</select>`;
+            rowHTML += selectHTML;
           } else {
             rowHTML += `<input type="text" class="child-input" data-field="${childField.fieldname}" value="${val}" placeholder="${childField.label}" style="margin: 0; padding: 5px; font-size: 12px; width: 100%; box-sizing: border-box;">`;
           }
@@ -521,12 +687,28 @@ async function attachFormListeners(existingData = {}) {
         rowHTML += `<button type="button" class="btn-remove-row" style="background: #dc3545; padding: 5px 10px; width: auto; margin: 0; height: 30px;">X</button></div>`;
         tableBody.insertAdjacentHTML('beforeend', rowHTML);
         
-        // Load Link options for existing row
         for (const childField of fieldsToRender) {
           if (childField.fieldtype === 'Link') {
             const childSelect = document.querySelector(`#${rowId} .child-input[data-field="${childField.fieldname}"]`);
             if (childSelect) {
-               window.api.getLinkOptions(childField.options, '').then(options => {
+               // If it's the 'party' field, use the saved party_type instead of the default 'Customer'
+               let linkDocType = childField.options;
+               if (childField.fieldname === 'party') {
+                 linkDocType = rowData.party_type || 'Customer';
+               }
+
+                // FETCH PARENT FORM VALUES FOR FILTERING
+               let parentFilters = null;
+               if (childField.fieldname === 'account') {
+                  const compEl = document.getElementById('field-company');
+                  const mcEl = document.getElementById('field-multi_currency');
+                  parentFilters = {
+                    company: compEl ? compEl.value : '',
+                    multi_currency: mcEl ? mcEl.checked : false
+                  };
+               }
+
+               window.api.getLinkOptions(linkDocType, parentFilters).then(options => {
                 const currentVal = rowData[childField.fieldname] || '';
                 let optsHTML = `<option value="">Select...</option>`;
                 options.forEach(opt => { optsHTML += `<option value="${opt.value}" ${opt.value === currentVal ? 'selected' : ''}>${opt.label}</option>`; });
@@ -535,6 +717,26 @@ async function attachFormListeners(existingData = {}) {
             }
           }
         }
+
+        // --- NEW: Make Party field depend on Party Type in Edit Mode ---
+        const partyTypeSelect = document.querySelector(`#${rowId} .child-input[data-field="party_type"]`);
+        const partySelect = document.querySelector(`#${rowId} .child-input[data-field="party"]`);
+
+        if (partyTypeSelect && partySelect) {
+          partyTypeSelect.addEventListener('change', async (e) => {
+            const selectedType = e.target.value;
+            partySelect.innerHTML = `<option value="">Loading...</option>`;
+            
+            if (selectedType) {
+              const options = await window.api.getLinkOptions(selectedType, '');
+              let optsHTML = `<option value="">Select...</option>`;
+              options.forEach(opt => { optsHTML += `<option value="${opt.value}">${opt.label}</option>`; });
+              partySelect.innerHTML = optsHTML;
+            } else {
+              partySelect.innerHTML = `<option value="">Select Party Type first...</option>`;
+            }
+          });
+        }
         
         document.querySelector(`#${rowId} .btn-remove-row`).addEventListener('click', () => {
           document.getElementById(rowId).remove();
@@ -542,9 +744,6 @@ async function attachFormListeners(existingData = {}) {
       }
     }
   }
-
-
-
 }
 
 // --- HELPER: EXTRACT FORM DATA ---
@@ -593,8 +792,70 @@ function extractFormData() {
     return null; 
   }
 
+  // --- NEW: Journal Entry Debit/Credit Validation ---
+  if (activeDoctype === 'Journal Entry' && data['accounts']) {
+
+    // 0 & 1. Row-level validations (Account, Amounts, Same Row conflict)
+    for (let i = 0; i < data['accounts'].length; i++) {
+      const row = data['accounts'][i];
+      
+      // Check mandatory Account
+      if (!row.account || row.account.trim() === '') {
+        alert(`Row #${i + 1}: Account is mandatory.`);
+        return null;
+      }
+
+      const d = parseFloat(row.debit_in_account_currency) || 0;
+      const c = parseFloat(row.credit_in_account_currency) || 0;
+      
+      // Check if both Debit and Credit have values
+      if (d > 0 && c > 0) {
+        alert("Message\n\nYou cannot credit and debit same account at the same time");
+        return null;
+      }
+
+      // Check if both Debit and Credit are empty/zero
+      if (d === 0 && c === 0) {
+        alert(`Row #${i + 1}: You must enter either a Debit or Credit amount.`);
+        return null;
+      }
+    }
+
+    // 2. Calculate totals for the overall balance check
+    let totalDebit = 0;
+    let totalCredit = 0;
+
+    data['accounts'].forEach(row => {
+      // Convert to numbers, default to 0 if empty or invalid
+      const debit = parseFloat(row.debit_in_account_currency) || 0;
+      const credit = parseFloat(row.credit_in_account_currency) || 0;
+      
+      totalDebit += debit;
+      totalCredit += credit;
+    });
+
+    // Round to 2 decimal places to avoid JavaScript floating-point math bugs
+    totalDebit = Math.round(totalDebit * 100) / 100;
+    totalCredit = Math.round(totalCredit * 100) / 100;
+
+    // 1. Block completely empty amounts
+    if (totalDebit === 0 && totalCredit === 0) {
+      alert("Journal Entry cannot be saved with zero Total Debit and zero Total Credit.");
+      return null;
+    }
+
+    // 2. Block unbalanced entries
+    if (totalDebit !== totalCredit) {
+      const difference = Math.abs(totalDebit - totalCredit);
+      // alert(`Validation Error: Total Debit (${totalDebit}) does not equal Total Credit (${totalCredit}). Please balance the entry before saving.`);
+      alert(`• Message: \nTotal Debit must be equal to Total Credit.\nThe difference is ${difference}`);
+      return null;
+    }
+  }
+
   return data;
 }
+
 
 // --- CREATE NEW RECORD ---
 document.getElementById('btn-new-record').addEventListener('click', async () => {
@@ -610,8 +871,19 @@ document.getElementById('btn-new-record').addEventListener('click', async () => 
   
   const config = formConfigs[activeDoctype];
 
-  if (config) {
+    if (config) {
     activeSchema = config.sections.flatMap(s => s.fields);
+    
+    // FETCH SAVED DEFAULTS AND INJECT THEM (ONLY FOR NEW RECORDS)
+    const savedDefaults = await window.api.getDefaults();
+    activeSchema = activeSchema.map(field => {
+      const newField = { ...field };
+      if (savedDefaults[field.name]) {
+        newField.default = savedDefaults[field.name];
+      }
+      return newField;
+    });
+    
     let formHTML = '';
     
     for (const section of config.sections) {
@@ -622,7 +894,9 @@ document.getElementById('btn-new-record').addEventListener('click', async () => 
       formHTML += `<div style="display: grid; grid-template-columns: ${gridCols}; gap: 15px; margin-bottom: 20px;">`;
       
       for (const field of section.fields) {
-        formHTML += renderSingleField(field, {});
+        // Find the updated field with the default applied
+        const updatedField = activeSchema.find(f => f.name === field.name) || field;
+        formHTML += renderSingleField(updatedField, {});
       }
       formHTML += `</div>`;
     }
@@ -649,9 +923,26 @@ document.getElementById('btn-new-record').addEventListener('click', async () => 
   document.getElementById('btn-save-new').addEventListener('click', async () => {
     const data = extractFormData();
     if (!data) return; 
-    await window.api.createRecord(activeDoctype, data);
-    backToList();
+    
+    // 1. Save the record
+    const res = await window.api.createRecord(activeDoctype, data);
+    
+    // 2. Instead of going back to the list, re-open the form in EDIT mode
+    // This gives the user the "Update Locally", "Mark as Ready", and "Delete" buttons
+    if (res && res.localId) {
+      openRecordForm(res.localId, false);
+    } else {
+      // Fallback: if we can't get the ID, reload the list
+      backToList();
+    }
   });
+
+  // document.getElementById('btn-save-new').addEventListener('click', async () => {
+  //   const data = extractFormData();
+  //   if (!data) return; 
+  //   await window.api.createRecord(activeDoctype, data);
+  //   backToList();
+  // });
 });
 
 // --- EDIT EXISTING RECORD ---
@@ -689,8 +980,19 @@ window.openRecordForm = async (localId, isReadOnly = false) => {
     }
     
     if (!isReadOnly) {
-      formHTML += `<div style="display: flex; gap: 10px; margin-top: 20px;"><button id="btn-update-record" style="flex: 1;">Update Locally</button><button id="btn-delete-record" style="background: #dc3545; flex: 0.3;">Delete</button></div>`;
+      const isReady = record.is_ready_to_sync === 1;
+      const readyBtnText = isReady ? "Mark as Draft" : "Mark as Ready for Sync";
+      const readyBtnColor = isReady ? "#f59e0b" : "#10b981"; 
+      
+      formHTML += `
+        <div style="display: flex; gap: 10px; margin-top: 20px;">
+          <button id="btn-update-record" style="flex: 1;">Update Locally</button>
+          <button id="btn-ready-record" style="flex: 1; background: ${readyBtnColor};">${readyBtnText}</button>
+          <button id="btn-delete-record" style="background: #dc3545; flex: 0.3;">Delete</button>
+        </div>
+      `;
     }
+
     formContainer.innerHTML = formHTML;
     await attachFormListeners(existingData);
   } else {
@@ -724,6 +1026,26 @@ window.openRecordForm = async (localId, isReadOnly = false) => {
       backToList();
     });
     
+    document.getElementById('btn-ready-record').addEventListener('click', async (e) => {
+      const btn = e.target;
+      const originalText = btn.textContent;
+      btn.textContent = "Processing...";
+      btn.disabled = true;
+
+      const data = extractFormData();
+      if (!data) {
+        btn.textContent = originalText;
+        btn.disabled = false;
+        return; 
+      }
+      await window.api.updateRecord(localId, activeDoctype, data);
+      
+      const currentlyReady = record.is_ready_to_sync === 1;
+      await window.api.toggleReady({ localId, isReady: !currentlyReady });
+      
+      openRecordForm(localId, false);
+    });
+    
     document.getElementById('btn-delete-record').addEventListener('click', () => {
       if (confirm("Are you sure you want to delete this local record?")) {
         window.api.deleteRecord(localId).then(() => backToList());
@@ -753,11 +1075,15 @@ async function loadErrorLogs() {
 
   container.innerHTML = logs.map(log => {
     const isSuccess = log.stack === 'Success';
-    const color = isSuccess ? '#10b981' : '#dc3545'; // Green for success, Red for error
+    const color = isSuccess ? '#10b981' : '#dc3545';
+
     return `
       <div style="border: 1px solid #e5e7eb; border-left: 4px solid ${color}; border-radius: 8px; padding: 15px; background: #fff;">
         <div style="display: flex; justify-content: space-between; margin-bottom: 10px;">
-          <strong style="color: ${color};">${log.message}</strong>
+          <strong style="color: ${color};">
+            <i class="fas ${isSuccess ? 'fa-check-circle' : 'fa-exclamation-circle'}" style="margin-right: 8px;"></i>
+            ${log.message}
+          </strong>
           <span style="font-size: 12px; color: #6b7280;">${new Date(log.created_at).toLocaleString()}</span>
         </div>
         ${!isSuccess ? `<pre style="background: #f9fafb; padding: 10px; border-radius: 4px; font-size: 12px;">${log.stack || 'No stack trace'}</pre>` : ''}
@@ -787,20 +1113,6 @@ document.getElementById('btn-back-list').addEventListener('click', () => {
   backToList();
 });
 
-document.getElementById('btn-sync-doctype').addEventListener('click', async (e) => {
-  const btn = e.target;
-  btn.textContent = "Syncing...";
-  btn.disabled = true;
-  
-  const res = await window.api.syncRecords(activeDoctype);
-  alert(res.message);
-  
-  btn.textContent = "Sync This DocType";
-  btn.disabled = false;
-  openDoctypeList(activeDoctype); 
-});
-
-
 // --- USER PROFILE ---
 document.getElementById('btn-profile').addEventListener('click', async () => {
   showScreen('profile');
@@ -808,7 +1120,6 @@ document.getElementById('btn-profile').addEventListener('click', async () => {
   
   if (!user) return;
 
-  // Set Avatar & Name
   const initials = user.full_name ? user.full_name.charAt(0).toUpperCase() : 'U';
   document.getElementById('profile-initials').textContent = initials;
   
@@ -823,7 +1134,6 @@ document.getElementById('btn-profile').addEventListener('click', async () => {
   document.getElementById('profile-email').textContent = user.email;
   document.getElementById('profile-role').textContent = user.role_profile;
 
-  // Populate Accordion Contents
   if (user.employee) {
     document.getElementById('profile-employee-details').innerHTML = `
       <div style="display: flex; justify-content: space-between; margin-bottom: 8px;"><span>Employee ID</span> <strong>${user.employee.employee_id}</strong></div>
@@ -845,9 +1155,7 @@ document.getElementById('btn-profile').addEventListener('click', async () => {
     <div style="display: flex; justify-content: space-between;"><span>API Secret</span> <strong>${user.login.api_secret}</strong></div>
   `;
 
-  // Attach Accordion Toggle Logic
   document.querySelectorAll('.accordion-header').forEach(header => {
-    // Remove old listeners by cloning
     const newHeader = header.cloneNode(true);
     header.parentNode.replaceChild(newHeader, header);
     
@@ -859,13 +1167,11 @@ document.getElementById('btn-profile').addEventListener('click', async () => {
   });
 });
 
-// Add Logout Logic for the new Profile Logout button
 document.getElementById('btn-logout-profile').addEventListener('click', async () => {
   await window.api.logout();
   showScreen('login');
 });
 
-// Redirect from Profile to Settings
 document.getElementById('btn-goto-settings-from-profile').addEventListener('click', () => {
   previousScreen = 'profile';
   showScreen('settings');
@@ -876,7 +1182,6 @@ document.getElementById('btn-profile-back').addEventListener('click', () => {
 });
 
 // --- INIT ---
-// Call updateGreeting inside your init() function
 async function init() {
   const isLoggedIn = await window.api.checkLogin();
   if (isLoggedIn) {
@@ -897,12 +1202,11 @@ menuBtn.addEventListener('click', (e) => {
   dropdownMenu.style.display = dropdownMenu.style.display === 'none' ? 'flex' : 'none';
 });
 
-// Close menu when clicking outside
 document.addEventListener('click', () => {
   dropdownMenu.style.display = 'none';
 });
 
-// --- DYNAMIC GREETING (Point 5) ---
+// --- DYNAMIC GREETING ---
 async function updateGreeting() {
   try {
     const user = await window.api.getUserInfo();
@@ -923,5 +1227,164 @@ async function updateGreeting() {
   }
 }
 
+// Danger Zone in the settings 
+document.getElementById('btn-reset-data').addEventListener('click', async () => {
+  const confirm1 = confirm("WARNING: This will delete ALL local records, master data, and unsynced changes. This cannot be undone. Are you sure?");
+  if (!confirm1) return;
+
+  const confirm2 = confirm("Are you absolutely sure? If you have unsynced data, it will be lost forever.");
+  if (!confirm2) return;
+
+  const res = await window.api.resetData();
+  
+  if (res.success) {
+    alert("All local data has been successfully reset. You can now log out and connect to a new site.");
+  } else {
+    alert("Failed to reset data: " + res.message);
+  }
+});
+
+// --- ABOUT SCREEN ---
+document.getElementById('btn-open-about').addEventListener('click', async () => {
+  showScreen('about');
+  
+  const info = await window.api.getAppInfo();
+  
+  document.getElementById('about-details').innerHTML = `
+    <div style="display: flex; justify-content: space-between; margin-bottom: 10px;">
+      <span style="color: var(--text-muted);">Application</span>
+      <strong>${info.appName}</strong>
+    </div>
+    <div style="display: flex; justify-content: space-between; margin-bottom: 10px;">
+      <span style="color: var(--text-muted);">Client</span>
+      <strong>${info.client}</strong>
+    </div>
+    <div style="display: flex; justify-content: space-between; margin-bottom: 10px;">
+      <span style="color: var(--text-muted);">Version</span>
+      <strong>${info.version}</strong>
+    </div>
+    <div style="display: flex; justify-content: space-between; margin-bottom: 10px;">
+      <span style="color: var(--text-muted);">Connected To</span>
+      <strong>${info.connectedUrl}</strong>
+    </div>
+    
+    <hr style="border: 0; border-top: 1px solid #e5e7eb; margin: 15px 0;">
+    
+    <div style="display: flex; justify-content: space-between; margin-bottom: 10px;">
+      <span style="color: var(--text-muted);">Developer</span>
+      <strong>${info.developer}</strong>
+    </div>
+    <div style="display: flex; justify-content: space-between; align-items: center;">
+      <span style="color: var(--text-muted);">Contact</span>
+      <strong style="display: flex; align-items: center; gap: 8px;">
+        <i class="fab fa-whatsapp" style="color: #25D366; font-size: 18px;"></i> 
+        ${info.whatsapp}
+      </strong>
+    </div>
+  `;
+});
+
+document.getElementById('btn-about-back').addEventListener('click', () => {
+  showScreen('settings');
+});
+
+
+// --- SESSION DEFAULTS SCREEN ---
+document.getElementById('btn-open-defaults').addEventListener('click', async () => {
+  showScreen('defaults');
+  await loadDefaultsUI();
+});
+
+async function loadDefaultsUI() {
+  const defaults = await window.api.getDefaults();
+  const companies = await window.api.getLinkOptions('Company', '');
+  
+  const selectEl = document.getElementById('default-company-select');
+  
+  if (companies.length === 0) {
+    selectEl.innerHTML = `<option value="">No companies found. Please download Master Data.</option>`;
+    return;
+  }
+
+  // Build the options. We check if the company matches the default.
+  let optionsHTML = `<option value="">-- No Default --</option>`;
+  
+  companies.forEach(c => {
+    const val = typeof c === 'object' ? c.value : c;
+    const label = typeof c === 'object' ? c.label : c;
+    
+    const isSelected = defaults.company === val ? 'selected' : '';
+    optionsHTML += `<option value="${val}" ${isSelected}>${label}</option>`;
+  });
+
+  selectEl.innerHTML = optionsHTML;
+}
+
+document.getElementById('btn-defaults-back').addEventListener('click', () => {
+  showScreen('settings');
+});
+
+document.getElementById('btn-save-defaults').addEventListener('click', async () => {
+  const company = document.getElementById('default-company-select').value;
+  const btn = document.getElementById('btn-save-defaults');
+  const originalText = btn.textContent;
+  
+  btn.textContent = "Saving...";
+  btn.disabled = true;
+
+  await window.api.saveDefault({ key: 'company', value: company });
+  
+  await loadDefaultsUI();
+
+  btn.textContent = "Saved!";
+  setTimeout(() => {
+    btn.textContent = originalText;
+    btn.disabled = false;
+  }, 2000);
+});
+
+document.getElementById('setting-log-retention').addEventListener('change', async (e) => {
+  const days = parseInt(e.target.value) || 7;
+  await window.api.setLogRetention(days);
+});
+
+// --- DATA RETENTION SCREEN ---
+document.getElementById('btn-open-cleanup').addEventListener('click', async () => {
+  showScreen('cleanup');
+  await loadCleanupRules();
+});
+
+document.getElementById('btn-cleanup-back').addEventListener('click', () => {
+  showScreen('settings');
+});
+
+// --- LOGS SETTINGS SCREEN ---
+document.getElementById('btn-open-logs-settings').addEventListener('click', async () => {
+  showScreen('logsSettings');
+  const retention = await window.api.getLogRetention();
+  document.getElementById('setting-log-retention').value = retention;
+});
+
+document.getElementById('btn-logs-settings-back').addEventListener('click', () => {
+  showScreen('settings');
+});
+
+// --- DANGER ZONE SCREEN ---
+document.getElementById('btn-open-danger').addEventListener('click', () => {
+  showScreen('danger');
+});
+
+document.getElementById('btn-danger-back').addEventListener('click', () => {
+  showScreen('settings');
+});
+
+
+// --- AUTO-REFRESH LIST VIEW ---
+setInterval(() => {
+  const listScreen = document.getElementById('list-screen');
+  if (listScreen.classList.contains('active') && activeDoctype) {
+    refreshListSilently(activeDoctype);
+  }
+}, 5000);
 
 init();
