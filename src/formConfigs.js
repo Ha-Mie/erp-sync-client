@@ -57,19 +57,68 @@ export const formConfigs = {
 
   // --- QUOTATION & SALES ORDER ---
   "Quotation": {
-    sections: [
+    tabs: [
       {
-        title: "Customer Info",
-        fields: [
-          { name: "quotation_to", label: "Quotation To", type: "Select", options: "Customer\nLead", required: true },
-          { name: "party_name", label: "Customer / Lead", type: "Link", options: "Customer", required: true },
-          { name: "transaction_date", label: "Date", type: "Date", required: true },
-          { name: "valid_till", label: "Valid Till", type: "Date", required: false }
+        name: "details",
+        label: "Details",
+        sections: [
+          {
+            title: "Customer Info",
+            fields: [
+              { name: "quotation_to", label: "Quotation To", type: "Select", options: "Customer", default: "Customer", required: true },
+              { name: "party_name", label: "Customer", type: "Link", options: "Customer", required: true },
+              { name: "transaction_date", label: "Date", type: "Date", required: true },
+              { name: "valid_till", label: "Valid Till", type: "Date", required: false },
+              
+            ]
+          },
+          {
+            title: "Currency and Price List",
+            fields: [
+              { name: "currency", label: "Currency", type: "Link", options: "Currency", required: true },
+              { name: "selling_price_list", label: "Price List", type: "Link", options: "Price List", required: true, default: "Standard Selling", filters: { selling: 1 } },
+            ]
+          },
+          {
+            title: "Items",
+            fields: [
+              { name: "items", label: "Items", type: "Table", options: "Quotation Item", required: true },
+              { name: "custom_remarks", label: "Remarks", type: "Text", required: true }
+            ]
+          }
         ]
       },
       {
-        title: "Items",
-        fields: [{ name: "items", label: "Items Grid", type: "Table", options: "Quotation Item", required: true }]
+        name: "terms",
+        label: "Terms",
+        sections: [
+          {
+            title: "Payment Terms",
+            fields: [
+              { name: "payment_terms_template", label: "Payment Terms Template", type: "Link", options: "Payment Terms Template", required: true }
+            ]
+          },
+          {
+            title: "Terms and Conditions",
+            fields: [
+              { name: "tc_name", label: "Terms", type: "Link", options: "Terms and Conditions", required: false },
+              { name: "terms", label: "Terms and Conditions Details", type: "Text", required: false }
+            ]
+          }
+        ]
+      },
+      {
+        name: "more_info",
+        label: "More Info",
+        sections: [
+          {
+            title: "Additional Details",
+            fields: [
+              { name: "company", label: "Company", type: "Link", options: "Company", required: true },
+              { name: "territory", label: "Territory", type: "Link", options: "Territory", required: false }
+            ]
+          }
+        ]
       }
     ]
   },

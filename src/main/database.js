@@ -28,6 +28,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS link_cache (
     doctype TEXT NOT NULL,
     name TEXT NOT NULL,
+    extra_data TEXT,
     PRIMARY KEY (doctype, name)
   );
 
@@ -41,6 +42,14 @@ db.exec(`
     message TEXT NOT NULL,
     stack TEXT,
     created_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS item_prices (
+    item_code TEXT NOT NULL,
+    price_list TEXT NOT NULL,
+    currency TEXT NOT NULL,
+    rate REAL NOT NULL,
+    PRIMARY KEY (item_code, price_list)
   );
 
   CREATE TABLE IF NOT EXISTS schema_cache (
@@ -89,5 +98,17 @@ try {
     console.error("Database alter error (link_cache extra):", error.message);
   }
 }
+
+// NEW: Force add the missing column to the existing table
+try {
+  db.exec(`ALTER TABLE link_cache ADD COLUMN extra_data TEXT;`);
+  console.log("Successfully added 'extra_data' column to link_cache.");
+} catch (error) {
+  // If the column already exists, it will throw an error, but we can safely ignore it.
+  if (!error.message.includes("duplicate column name")) {
+    console.error("Database alter error:", error.message);
+  }
+}
+
 
 module.exports = db;

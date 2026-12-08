@@ -33,4 +33,7 @@ window.api = {
   toggleReady: (data) => ipcRenderer.invoke('records:toggle-ready', data),
   getDefaults: () => ipcRenderer.invoke('settings:get-defaults'),
   saveDefault: (data) => ipcRenderer.invoke('settings:save-default', data),
+  getLinkOptions: (doctype, filters) => ipcRenderer.invoke('doctypes:link-options', { linkDoctype: doctype, filters }),
+  getItemRate: (itemCode, priceList) => ipcRenderer.invoke('items:get-rate', { itemCode, priceList }),
+  getTermsAndConditions: (templateName) => ipcRenderer.invoke('items:get-terms-and-conditions', templateName),
 };

@@ -22,6 +22,16 @@ let activeSchema = [];
 let activeLocalId = null;
 let previousScreen = 'home';
 
+
+// --- LINE-ITEM DOCTYPE GATE ---
+// Only these doctypes use item/qty/rate/amount + rep rows and a Total Amount widget.
+// Journal Entry, Payment Entry, etc. use their own table shapes and must NOT show it.
+const LINE_ITEM_DOCTYPES = new Set(['Sales Invoice', 'Quotation']);
+
+function usesLineItems() {
+  return LINE_ITEM_DOCTYPES.has(activeDoctype);
+}
+
 // --- GLOBAL DOCTYPE CONFIGURATION ---
 const appDocConfig = {
   "Customer": { label: "Customer", icon: "fa-user-tie", color: "#3b82f6" },
@@ -214,7 +224,8 @@ async function loadLinkManager() {
   const doctypesToManage = [
     "Customer", "Customer Group", "Employee", "Supplier", "Supplier Group",
     "Item", "Item Group", "UOM", "Territory", "Company", "Designation", 
-    "Department", "Country", "Account", "Sales Person", "Currency"
+    "Department", "Country", "Account", "Sales Person", "Currency",
+    "Price List", "Item Price", "Payment Terms Template", "Terms and Conditions"
   ];
   
   listContainer.innerHTML = doctypesToManage.map(dt => {
@@ -286,13 +297,42 @@ async function openDoctypeList(doctype) {
   const records = await window.api.listRecords(doctype);
   const listContainer = document.getElementById('records-list');
   
+  // ALWAYS render, even if empty
+  renderList(records, listContainer);
+  // if (records.length === 0) {
+  //   listContainer.innerHTML = '<div style="padding: 20px; text-align: center; color: #888;">No local records found. Click "+ Create New".</div>';
+  //   return;
+  // }
+
+  document.querySelectorAll('.row-selector').forEach(cb => {
+    cb.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const id = cb.getAttribute('data-id');
+      if (cb.checked) selectedRecords.add(id);
+      else selectedRecords.delete(id);
+      
+      const markBtn = document.getElementById('btn-mark-selected-ready');
+      markBtn.style.display = selectedRecords.size > 0 ? 'block' : 'none';
+    });
+  });
+}
+
+function renderList(records, listContainer) {
   if (records.length === 0) {
     listContainer.innerHTML = '<div style="padding: 20px; text-align: center; color: #888;">No local records found. Click "+ Create New".</div>';
     return;
   }
 
   listContainer.innerHTML = records.map(r => {
-    const data = JSON.parse(r.data);
+    let data = {};
+    try {
+      const parsed = r.data ? JSON.parse(r.data) : null;
+      if (parsed && typeof parsed === 'object') data = parsed;
+    } catch (e) {
+      console.error("Failed to parse record data:", r.local_id, e);
+    }
+
+
     const isSynced = !!r.server_name;
     const isReady = r.is_ready_to_sync === 1;
     
@@ -343,13 +383,22 @@ async function refreshListSilently(doctype) {
   const records = await window.api.listRecords(doctype);
   const listContainer = document.getElementById('records-list');
   
-  if (records.length === 0) return;
+  // If we are not on the list screen, or there is no container, stop.
+  if (!listContainer) return;
 
-  if (listContainer.children.length !== records.length) {
-    openDoctypeList(doctype);
+  // If the list is currently empty on the screen, but we have records now, render the full list!
+  if (listContainer.innerHTML.includes("No local records found") && records.length > 0) {
+    renderList(records, listContainer);
     return;
   }
 
+  // If the number of records changed (e.g., a new one was added), re-render the full list
+  if (listContainer.children.length !== records.length) {
+    renderList(records, listContainer);
+    return;
+  }
+
+  // If the count is the same, just update the badges and checkboxes
   records.forEach((r, index) => {
     const row = listContainer.children[index];
     if (!row) return;
@@ -385,6 +434,7 @@ async function refreshListSilently(doctype) {
   });
 }
 
+
 // The button to mark selected records as ready
 document.getElementById('btn-mark-selected-ready').addEventListener('click', async () => {
   const idsToSync = Array.from(selectedRecords);
@@ -396,6 +446,14 @@ document.getElementById('btn-mark-selected-ready').addEventListener('click', asy
 
 // --- HELPER: RENDER SINGLE FIELD ---
 function renderSingleField(field, existingData) {
+  // Handle Tabs (visual separators)
+  if (field.type === 'Tab Break') {
+    return `<div class="tab-pane" id="tab-${field.name}" style="display: none; padding-top: 20px;"></div>`;
+  }
+  if (field.type === 'Section Break') {
+    return `<h4 style="margin: 25px 0 15px 0; color: #1c2126; border-bottom: 1px solid #eee; padding-bottom: 5px;">${field.label}</h4>`;
+  }
+
   const fieldType = field.fieldtype || field.type; 
   const fieldName = field.name || field.fieldname;
   
@@ -417,11 +475,20 @@ function renderSingleField(field, existingData) {
       ${field.label}
     </label>`;
   } else if (fieldType === 'Table') {
-    html += `<label style="font-size: 13px; font-weight: bold; color: #444; margin-bottom: 8px; display: block;">${label}</label>
-             <div style="border: 1px solid #d1d8dd; border-radius: 6px; padding: 10px; background: #f9f9f9;">
-               <div id="table-body-${fieldName}"></div>
-               <button type="button" class="btn-add-row" data-field="${fieldName}" data-child-doctype="${field.options}" style="margin-top: 10px; background: #6c757d; font-size: 12px; padding: 5px 10px; width: auto;">+ Add Item</button>
-             </div>`;
+  const totalBlock = usesLineItems()
+    ? `<div style="margin-top: 15px; padding: 12px 20px; background: #ffffff; border: 1px solid #e5e7eb; border-radius: 6px; display: flex; justify-content: space-between; align-items: center;">
+        <span style="font-size: 13px; font-weight: 600; color: #6b7280; text-transform: uppercase; letter-spacing: 0.5px;">Total Amount</span>
+        <span id="total-amount-${fieldName}" style="font-size: 16px; font-weight: 700; color: var(--primary);">0.00</span>
+      </div>`
+    : '';
+
+  html += `<label style="font-size: 13px; font-weight: bold; color: #444; margin-bottom: 8px; display: block;">${label}</label>
+          <div style="border: 1px solid #d1d8dd; border-radius: 6px; padding: 10px; background: #f9f9f9;">
+            <div id="table-body-${fieldName}"></div>
+            <button type="button" class="btn-add-row" data-field="${fieldName}" data-child-doctype="${field.options}" style="margin-top: 10px; background: #6c757d; font-size: 12px; padding: 5px 10px; width: auto;">+ Add Item</button>
+            ${totalBlock}
+          </div>`;
+
   } else {
     html += `<label style="font-size: 13px; font-weight: bold; color: #444; margin-bottom: 8px; display: block;">${label}</label>`;
     
@@ -457,7 +524,8 @@ async function attachFormListeners(existingData = {}) {
     if (fieldType === 'Link') {
       const selectEl = document.getElementById(`field-${fieldName}`);
       if (selectEl) {
-        const options = await window.api.getLinkOptions(field.options, '');
+        const options = await window.api.getLinkOptions(field.options, field.filters || {});
+        // const options = await window.api.getLinkOptions(field.options, '');
         // const currentVal = existingData[fieldName] || '';
         const currentVal = existingData[fieldName] || field.default || '';
         let optsHTML = `<option value="">Select...</option>`;
@@ -467,6 +535,24 @@ async function attachFormListeners(existingData = {}) {
         selectEl.innerHTML = optsHTML;
       }
     }
+  }
+
+  // --- NEW: Auto-fill Terms and Conditions ---
+  const tcName = document.getElementById('field-tc_name');
+  const termsField = document.getElementById('field-terms');
+
+  if (tcName && termsField) {
+    tcName.addEventListener('change', async (e) => {
+      const selectedTemplate = e.target.value;
+      if (selectedTemplate) {
+        const res = await window.api.getTermsAndConditions(selectedTemplate);
+        if (res.success) {
+          termsField.value = res.text;
+        }
+      } else {
+        termsField.value = ''; // Clear if no template is selected
+      }
+    });
   }
 
   // 1b. Attach listeners to Company and Multi-Currency to refresh Account dropdowns
@@ -520,15 +606,19 @@ async function attachFormListeners(existingData = {}) {
         fieldsToRender = [
           { fieldname: 'item_code', label: 'Item Code', fieldtype: 'Link', options: 'Item' },
           { fieldname: 'qty', label: 'Quantity', fieldtype: 'Float' },
-          { fieldname: 'rate', label: 'Rate', fieldtype: 'Currency' }
+          { fieldname: 'rate', label: 'Rate', fieldtype: 'Currency' },
+          { fieldname: 'amount', label: 'Amount', fieldtype: 'Currency', readOnly: true }
         ];
 
-        if (parentDoctype === 'Sales Invoice') {
-          fieldsToRender.push({ 
-            fieldname: 'custom_sales_partner', 
+        // ONLY add the "Rep" column if we are on a Sales Invoice or Quotation
+        if (parentDoctype === 'Sales Invoice' || parentDoctype === 'Quotation') {
+          const repFieldname = parentDoctype === 'Quotation' ? 'custom_sales_person' : 'custom_sales_partner';
+          fieldsToRender.push({
+            fieldname: repFieldname, 
             label: 'Rep', 
             fieldtype: 'Link', 
-            options: 'Sales Person' 
+            options: 'Sales Person',
+            required: true
           });
         }
       }
@@ -551,29 +641,22 @@ async function attachFormListeners(existingData = {}) {
           opts.forEach(o => { if(o.trim()) selectHTML += `<option value="${o.trim()}">${o.trim()}</option>`; });
           selectHTML += `</select>`;
           rowHTML += selectHTML;
+        } else if (childField.readOnly) {
+          // NEW: Make amount read-only
+          rowHTML += `<input type="text" class="child-input" data-field="${childField.fieldname}" readonly style="margin: 0; padding: 5px; font-size: 12px; width: 100%; box-sizing: border-box; background-color: #f3f4f6; color: #666;">`;
         } else {
           rowHTML += `<input type="text" class="child-input" data-field="${childField.fieldname}" placeholder="${childField.label}" style="margin: 0; padding: 5px; font-size: 12px; width: 100%; box-sizing: border-box;">`;
         }
         rowHTML += `</div>`;
       }
 
-      // for (const childField of fieldsToRender) {
-      //   rowHTML += `<div style="flex: 1;">`;
-      //   rowHTML += `<label style="font-size: 11px; color: #666; display: block; margin-bottom: 4px;">${childField.label}</label>`;
-        
-      //   if (childField.fieldtype === 'Link') {
-      //     rowHTML += `<select class="child-input" data-field="${childField.fieldname}" style="margin: 0; padding: 5px; font-size: 12px; width: 100%; box-sizing: border-box;">
-      //                    <option value="">Loading...</option>
-      //                  </select>`;
-      //   } else {
-      //     rowHTML += `<input type="text" class="child-input" data-field="${childField.fieldname}" placeholder="${childField.label}" style="margin: 0; padding: 5px; font-size: 12px; width: 100%; box-sizing: border-box;">`;
-      //   }
-      //   rowHTML += `</div>`;
-      // }
       
       rowHTML += `<button type="button" class="btn-remove-row" style="background: #dc3545; padding: 5px 10px; width: auto; margin: 0; height: 30px;">X</button></div>`;
       
       tableBody.insertAdjacentHTML('beforeend', rowHTML);
+
+      // NEW: Calculate total when row is added
+      calculateTotal(fieldname);
       
       for (const childField of fieldsToRender) {
         if (childField.fieldtype === 'Link') {
@@ -599,6 +682,66 @@ async function attachFormListeners(existingData = {}) {
         }
       }
 
+
+      // --- NEW: Auto-fill Rate when Item is selected ---
+      const itemSelect = document.querySelector(`#${rowId} .child-input[data-field="item_code"]`);
+      
+      // Define a function to calculate the amount for this row
+      const calculateRowAmount = () => {
+        const qtyInput = document.querySelector(`#${rowId} .child-input[data-field="qty"]`);
+        const rateInput = document.querySelector(`#${rowId} .child-input[data-field="rate"]`);
+        const amountInput = document.querySelector(`#${rowId} .child-input[data-field="amount"]`);
+
+        if (qtyInput && rateInput && amountInput) {
+          const qty = parseFloat(qtyInput.value) || 0;
+          const rate = parseFloat(rateInput.value.replace(/,/g, '')) || 0;
+          const amount = qty * rate;
+          
+          amountInput.value = amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+          calculateTotal(fieldname);
+        }
+      };
+
+      if (itemSelect) {
+        itemSelect.addEventListener('change', async (e) => {
+          const selectedItem = e.target.value;
+          const priceListEl = document.getElementById('field-selling_price_list') || document.getElementById('field-price_list');
+          
+          if (selectedItem && priceListEl && priceListEl.value) {
+            const res = await window.api.getItemRate(selectedItem, priceListEl.value);
+            const rateInput = document.querySelector(`#${rowId} .child-input[data-field="rate"]`);
+            
+            if (rateInput) {
+              // rateInput.value = res.rate || 0;
+              // Format the fetched rate with thousand separators
+              rateInput.value = (res.rate || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+              calculateRowAmount(); // <-- Calculate amount immediately
+            }
+          }
+        });
+      }
+
+      // Attach listeners to Qty and Rate to recalculate on change
+      const qtyListener = document.querySelector(`#${rowId} .child-input[data-field="qty"]`);
+      const rateListener = document.querySelector(`#${rowId} .child-input[data-field="rate"]`);
+      
+      if (qtyListener) qtyListener.addEventListener('input', calculateRowAmount);
+      if (rateListener) rateListener.addEventListener('input', calculateRowAmount);
+
+      // --- NEW: Format Rate on blur ---
+      if (rateListener) {
+        rateListener.addEventListener('blur', (e) => {
+          // Get the raw number (remove commas if any)
+          const rawValue = parseFloat(e.target.value.replace(/,/g, '')) || 0;
+          // Format it with thousand separators
+          e.target.value = rawValue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+          // Trigger the calculation again to be safe
+          calculateRowAmount();
+        });
+      }
+
+
+
       // --- NEW: Make Party field depend on Party Type ---
       const partyTypeSelect = document.querySelector(`#${rowId} .child-input[data-field="party_type"]`);
       const partySelect = document.querySelector(`#${rowId} .child-input[data-field="party"]`);
@@ -621,7 +764,11 @@ async function attachFormListeners(existingData = {}) {
       
       document.querySelector(`#${rowId} .btn-remove-row`).addEventListener('click', () => {
         document.getElementById(rowId).remove();
+
+        // NEW: Calculate total when row is removed
+        calculateTotal(fieldname);
       });
+      
     });
   });
 
@@ -647,15 +794,18 @@ async function attachFormListeners(existingData = {}) {
         fieldsToRender = [
           { fieldname: 'item_code', label: 'Item Code', fieldtype: 'Link', options: 'Item' },
           { fieldname: 'qty', label: 'Quantity', fieldtype: 'Float' },
-          { fieldname: 'rate', label: 'Rate', fieldtype: 'Currency' }
+          { fieldname: 'rate', label: 'Rate', fieldtype: 'Currency' },
+          { fieldname: 'amount', label: 'Amount', fieldtype: 'Currency', readOnly: true }
         ];
 
-        if (activeDoctype === 'Sales Invoice') {
+        if (activeDoctype === 'Sales Invoice' || activeDoctype === 'Quotation') {
+          const repFieldname = activeDoctype === 'Quotation' ? 'custom_sales_person' : 'custom_sales_partner';
           fieldsToRender.push({ 
-            fieldname: 'custom_sales_partner', 
+            fieldname: repFieldname, 
             label: 'Rep', 
             fieldtype: 'Link', 
-            options: 'Sales Person' 
+            options: 'Sales Person',
+            required: true
           });
         }
       }
@@ -678,6 +828,10 @@ async function attachFormListeners(existingData = {}) {
             opts.forEach(o => { if(o.trim()) selectHTML += `<option value="${o.trim()}" ${o.trim() === val ? 'selected' : ''}>${o.trim()}</option>`; });
             selectHTML += `</select>`;
             rowHTML += selectHTML;
+          } else if (childField.fieldname === 'amount') {
+            // NEW: Make amount read-only and formatted
+            const formattedVal = Number(val) ? Number(val).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '0.00';
+            rowHTML += `<input type="text" class="child-input" data-field="${childField.fieldname}" value="${formattedVal}" readonly style="margin: 0; padding: 5px; font-size: 12px; width: 100%; box-sizing: border-box; background-color: #f3f4f6; color: #666;">`;
           } else {
             rowHTML += `<input type="text" class="child-input" data-field="${childField.fieldname}" value="${val}" placeholder="${childField.label}" style="margin: 0; padding: 5px; font-size: 12px; width: 100%; box-sizing: border-box;">`;
           }
@@ -686,6 +840,9 @@ async function attachFormListeners(existingData = {}) {
         
         rowHTML += `<button type="button" class="btn-remove-row" style="background: #dc3545; padding: 5px 10px; width: auto; margin: 0; height: 30px;">X</button></div>`;
         tableBody.insertAdjacentHTML('beforeend', rowHTML);
+
+        // NEW: Calculate total when loading existing row
+        calculateTotal(fieldName);
         
         for (const childField of fieldsToRender) {
           if (childField.fieldtype === 'Link') {
@@ -737,10 +894,41 @@ async function attachFormListeners(existingData = {}) {
             }
           });
         }
-        
+
+                // --- NEW: Recalculate Amount when editing existing rows ---
+        const qtyInput = document.querySelector(`#${rowId} .child-input[data-field="qty"]`);
+        const rateInput = document.querySelector(`#${rowId} .child-input[data-field="rate"]`);
+        const amountInput = document.querySelector(`#${rowId} .child-input[data-field="amount"]`);
+
+        if (qtyInput && rateInput && amountInput) {
+          const calculateRow = () => {
+            const qty = parseFloat(qtyInput.value) || 0;
+            const rate = parseFloat(rateInput.value.replace(/,/g, '')) || 0;
+            const amount = qty * rate;
+            amountInput.value = amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            calculateTotal(fieldName);
+          };
+
+          // Listen for changes on Qty and Rate
+          qtyInput.addEventListener('input', calculateRow);
+          rateInput.addEventListener('input', calculateRow);
+          
+          // Format rate on blur
+          rateInput.addEventListener('blur', (e) => {
+            const rawValue = parseFloat(e.target.value.replace(/,/g, '')) || 0;
+            e.target.value = rawValue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            calculateRow();
+          });
+          
+          // Run once on load to ensure the amount is correct for existing data
+          calculateRow();
+        }
+
         document.querySelector(`#${rowId} .btn-remove-row`).addEventListener('click', () => {
           document.getElementById(rowId).remove();
+          calculateTotal(fieldName);
         });
+
       }
     }
   }
@@ -759,13 +947,42 @@ function extractFormData() {
       const rows = [];
       const tableBody = document.getElementById(`table-body-${fieldName}`);
       if (tableBody) {
-        for (let rowEl of tableBody.children) {
+                for (let rowEl of tableBody.children) {
           const rowData = {};
           rowEl.querySelectorAll('.child-input').forEach(input => {
             const fname = input.getAttribute('data-field');
-            const val = input.value;
+            let val = input.value;
+            
+            // Remove commas from formatted numbers before converting
+            if (fname === 'amount' || fname === 'rate') {
+              val = val.replace(/,/g, '');
+            }
+            
             rowData[fname] = !isNaN(val) && val !== '' ? Number(val) : val;
           });
+          
+          // --- NEW: Throw errors instead of returning null ---
+          // Line-item validation — only for Quotation / Sales Invoice
+          if (usesLineItems()) {
+            if (!rowData.item_code) {
+              throw new Error(`Row #${rows.length + 1}: Item Code is mandatory.`);
+            }
+            if (rowData.qty === undefined || rowData.qty === '' || rowData.qty <= 0) {
+              throw new Error(`Row #${rows.length + 1}: Quantity must be greater than 0.`);
+            }
+            if (rowData.rate === undefined || rowData.rate === '' || rowData.rate < 0) {
+              throw new Error(`Row #${rows.length + 1}: Rate is mandatory.`);
+            }
+
+            // Rep field differs by doctype
+            if (activeDoctype === 'Quotation' && (!rowData.custom_sales_person || String(rowData.custom_sales_person).trim() === '')) {
+              throw new Error(`Row #${rows.length + 1}: Rep is mandatory.`);
+            }
+            if (activeDoctype === 'Sales Invoice' && (!rowData.custom_sales_partner || String(rowData.custom_sales_partner).trim() === '')) {
+              throw new Error(`Row #${rows.length + 1}: Rep is mandatory.`);
+            }
+          }
+
           rows.push(rowData);
         }
       }
@@ -857,6 +1074,65 @@ function extractFormData() {
 }
 
 
+// --- NEW HELPER: GENERATE FORM HTML (Supports Tabs & Sections) ---
+async function generateFormHTML(config, existingData = {}) {
+  let formHTML = '';
+  
+  // 1. Check if the config uses Tabs
+  if (config.tabs) {
+    // Setup the Tab Navigation Menu
+    formHTML += `<div class="tabs-nav" style="display: flex; gap: 20px; border-bottom: 2px solid #e5e7eb; margin-bottom: 20px;">`;
+    config.tabs.forEach((tab, index) => {
+      const activeColor = index === 0 ? 'var(--primary)' : '#6b7280';
+      const activeBorder = index === 0 ? 'var(--primary)' : 'transparent';
+      const activeDisplay = index === 0 ? 'block' : 'none';
+      
+      formHTML += `<button type="button" class="tab-btn" data-target="tab-${tab.name}" style="background: none; border: none; padding: 10px 5px; font-weight: 600; color: ${activeColor}; border-bottom: 2px solid ${activeBorder}; cursor: pointer;">${tab.label}</button>`;
+    });
+    formHTML += `</div>`;
+
+    // Setup the Tab Content Panes
+    config.tabs.forEach((tab, index) => {
+      const activeDisplay = index === 0 ? 'block' : 'none';
+      formHTML += `<div id="tab-${tab.name}" class="tab-content" style="display: ${activeDisplay};">`;
+      
+      tab.sections.forEach(section => {
+        const hasTable = section.fields.some(f => f.type === 'Table' || f.fieldtype === 'Table');
+        const gridCols = hasTable ? '1fr' : 'repeat(4, 1fr)';
+
+        formHTML += `<h4 style="margin: 15px 0 15px 0; color: #1c2126; border-bottom: 1px solid #eee; padding-bottom: 5px;">${section.title}</h4>`;
+        formHTML += `<div style="display: grid; grid-template-columns: ${gridCols}; gap: 15px; margin-bottom: 20px;">`;
+        
+        for (const field of section.fields) {
+          const updatedField = activeSchema.find(f => f.name === field.name) || field;
+          formHTML += renderSingleField(updatedField, existingData);
+        }
+        formHTML += `</div>`;
+      });
+      formHTML += `</div>`;
+    });
+
+  } else {
+    // 2. Fallback: The old section-based layout
+    config.sections.forEach(section => {
+      const hasTable = section.fields.some(f => f.type === 'Table' || f.fieldtype === 'Table');
+      const gridCols = hasTable ? '1fr' : 'repeat(4, 1fr)';
+
+      formHTML += `<h4 style="margin: 25px 0 15px 0; color: #1c2126; border-bottom: 1px solid #eee; padding-bottom: 5px;">${section.title}</h4>`;
+      formHTML += `<div style="display: grid; grid-template-columns: ${gridCols}; gap: 15px; margin-bottom: 20px;">`;
+      
+      for (const field of section.fields) {
+        const updatedField = activeSchema.find(f => f.name === field.name) || field;
+        formHTML += renderSingleField(updatedField, existingData);
+      }
+      formHTML += `</div>`;
+    });
+  }
+
+  return formHTML;
+}
+
+
 // --- CREATE NEW RECORD ---
 document.getElementById('btn-new-record').addEventListener('click', async () => {
   activeLocalId = null;
@@ -872,9 +1148,14 @@ document.getElementById('btn-new-record').addEventListener('click', async () => 
   const config = formConfigs[activeDoctype];
 
     if (config) {
-    activeSchema = config.sections.flatMap(s => s.fields);
+    // Fetch the schema depending on whether it's tabs or sections
+    if (config.tabs) {
+      activeSchema = config.tabs.flatMap(t => t.sections.flatMap(s => s.fields));
+    } else {
+      activeSchema = config.sections.flatMap(s => s.fields);
+    }
     
-    // FETCH SAVED DEFAULTS AND INJECT THEM (ONLY FOR NEW RECORDS)
+    // Inject defaults
     const savedDefaults = await window.api.getDefaults();
     activeSchema = activeSchema.map(field => {
       const newField = { ...field };
@@ -884,25 +1165,29 @@ document.getElementById('btn-new-record').addEventListener('click', async () => 
       return newField;
     });
     
-    let formHTML = '';
-    
-    for (const section of config.sections) {
-      const hasTable = section.fields.some(f => f.type === 'Table');
-      const gridCols = hasTable ? '1fr' : 'repeat(4, 1fr)';
-
-      formHTML += `<h4 style="margin: 25px 0 15px 0; color: #1c2126; border-bottom: 1px solid #eee; padding-bottom: 5px;">${section.title}</h4>`;
-      formHTML += `<div style="display: grid; grid-template-columns: ${gridCols}; gap: 15px; margin-bottom: 20px;">`;
-      
-      for (const field of section.fields) {
-        // Find the updated field with the default applied
-        const updatedField = activeSchema.find(f => f.name === field.name) || field;
-        formHTML += renderSingleField(updatedField, {});
-      }
-      formHTML += `</div>`;
-    }
+    // Generate the HTML using our new function
+    let formHTML = await generateFormHTML(config, {});
     
     formHTML += `<button id="btn-save-new" style="width: 100%; margin-top: 20px;">Save Locally</button>`;
     formContainer.innerHTML = formHTML;
+    
+    // Attach tab switching logic
+    if (config.tabs) {
+      document.querySelectorAll('.tab-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          document.querySelectorAll('.tab-btn').forEach(b => {
+            b.style.color = '#6b7280';
+            b.style.borderBottomColor = 'transparent';
+          });
+          document.querySelectorAll('.tab-content').forEach(c => c.style.display = 'none');
+          
+          e.target.style.color = 'var(--primary)';
+          e.target.style.borderBottomColor = 'var(--primary)';
+          document.getElementById(e.target.dataset.target).style.display = 'block';
+        });
+      });
+    }
+    
     await attachFormListeners({});
   } else {
     formContainer.innerHTML = '<p>Loading schema...</p>';
@@ -921,21 +1206,21 @@ document.getElementById('btn-new-record').addEventListener('click', async () => 
   }
 
   document.getElementById('btn-save-new').addEventListener('click', async () => {
-    const data = extractFormData();
-    if (!data) return; 
-    
-    // 1. Save the record
-    const res = await window.api.createRecord(activeDoctype, data);
-    
-    // 2. Instead of going back to the list, re-open the form in EDIT mode
-    // This gives the user the "Update Locally", "Mark as Ready", and "Delete" buttons
-    if (res && res.localId) {
-      openRecordForm(res.localId, false);
-    } else {
-      // Fallback: if we can't get the ID, reload the list
-      backToList();
+    try {
+      const data = extractFormData();
+      if (!data) return;
+      const res = await window.api.createRecord(activeDoctype, data);
+      
+      if (res && res.localId) {
+        openRecordForm(res.localId, false);
+      } else {
+        backToList();
+      }
+    } catch (error) {
+      alert(error.message);
     }
   });
+
 
   // document.getElementById('btn-save-new').addEventListener('click', async () => {
   //   const data = extractFormData();
@@ -963,22 +1248,17 @@ window.openRecordForm = async (localId, isReadOnly = false) => {
   const config = formConfigs[activeDoctype];
 
   if (config) {
-    activeSchema = config.sections.flatMap(s => s.fields);
-    let formHTML = '';
-    
-    for (const section of config.sections) {
-      const hasTable = section.fields.some(f => f.type === 'Table');
-      const gridCols = hasTable ? '1fr' : 'repeat(4, 1fr)';
-
-      formHTML += `<h4 style="margin: 25px 0 15px 0; color: #1c2126; border-bottom: 1px solid #eee; padding-bottom: 5px;">${section.title}</h4>`;
-      formHTML += `<div style="display: grid; grid-template-columns: ${gridCols}; gap: 15px; margin-bottom: 20px;">`;
-      
-      for (const field of section.fields) {
-        formHTML += renderSingleField(field, existingData);
-      }
-      formHTML += `</div>`;
+    // Fetch the schema depending on whether it's tabs or sections
+    if (config.tabs) {
+      activeSchema = config.tabs.flatMap(t => t.sections.flatMap(s => s.fields));
+    } else {
+      activeSchema = config.sections.flatMap(s => s.fields);
     }
     
+    // Generate the HTML using our new function
+    let formHTML = await generateFormHTML(config, existingData);
+    
+    // Add buttons (Update, Ready, Delete)
     if (!isReadOnly) {
       const isReady = record.is_ready_to_sync === 1;
       const readyBtnText = isReady ? "Mark as Draft" : "Mark as Ready for Sync";
@@ -992,8 +1272,26 @@ window.openRecordForm = async (localId, isReadOnly = false) => {
         </div>
       `;
     }
-
+    
     formContainer.innerHTML = formHTML;
+    
+    // Attach tab switching logic
+    if (config.tabs) {
+      document.querySelectorAll('.tab-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          document.querySelectorAll('.tab-btn').forEach(b => {
+            b.style.color = '#6b7280';
+            b.style.borderBottomColor = 'transparent';
+          });
+          document.querySelectorAll('.tab-content').forEach(c => c.style.display = 'none');
+          
+          e.target.style.color = 'var(--primary)';
+          e.target.style.borderBottomColor = 'var(--primary)';
+          document.getElementById(e.target.dataset.target).style.display = 'block';
+        });
+      });
+    }
+    
     await attachFormListeners(existingData);
   } else {
     formContainer.innerHTML = '<p>Loading schema...</p>';
@@ -1020,31 +1318,43 @@ window.openRecordForm = async (localId, isReadOnly = false) => {
     });
   } else {
     document.getElementById('btn-update-record').addEventListener('click', async () => {
-      const data = extractFormData();
-      if (!data) return; 
-      await window.api.updateRecord(localId, activeDoctype, data);
-      backToList();
+      try {
+        const data = extractFormData();
+        if (!data) return;
+        await window.api.updateRecord(localId, activeDoctype, data);
+        backToList();
+      } catch (error) {
+        alert(error.message);
+      }
     });
-    
-    document.getElementById('btn-ready-record').addEventListener('click', async (e) => {
-      const btn = e.target;
+
+    document.getElementById('btn-ready-record').addEventListener('click', async () => {
+      const btn = document.querySelector('#btn-ready-record');
       const originalText = btn.textContent;
       btn.textContent = "Processing...";
       btn.disabled = true;
 
-      const data = extractFormData();
-      if (!data) {
+      try {
+        const data = extractFormData();
+        if (!data) {
+          btn.textContent = originalText;
+          btn.disabled = false;
+          return;
+        }
+        await window.api.updateRecord(localId, activeDoctype, data);
+        
+        const currentlyReady = record.is_ready_to_sync === 1;
+
+        await window.api.toggleReady({ localId, isReady: !currentlyReady });
+        
+        openRecordForm(localId, false);
+      } catch (error) {
+        alert(error.message);
         btn.textContent = originalText;
         btn.disabled = false;
-        return; 
       }
-      await window.api.updateRecord(localId, activeDoctype, data);
-      
-      const currentlyReady = record.is_ready_to_sync === 1;
-      await window.api.toggleReady({ localId, isReady: !currentlyReady });
-      
-      openRecordForm(localId, false);
     });
+    
     
     document.getElementById('btn-delete-record').addEventListener('click', () => {
       if (confirm("Are you sure you want to delete this local record?")) {
@@ -1386,5 +1696,22 @@ setInterval(() => {
     refreshListSilently(activeDoctype);
   }
 }, 5000);
+
+// Calculate the total amount
+function calculateTotal(tableFieldName) {
+  if (!usesLineItems()) return;
+
+  const tableBody = document.getElementById(`table-body-${tableFieldName}`);
+  const totalDisplay = document.getElementById(`total-amount-${tableFieldName}`);
+  if (!tableBody || !totalDisplay) return;
+
+  let total = 0;
+  tableBody.querySelectorAll('.child-input[data-field="amount"]').forEach(input => {
+    const val = parseFloat(input.value.replace(/,/g, '')) || 0; // Remove commas
+    total += val;
+  });
+
+  totalDisplay.textContent = total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
 
 init();
