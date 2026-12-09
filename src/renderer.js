@@ -26,7 +26,7 @@ let previousScreen = 'home';
 // --- LINE-ITEM DOCTYPE GATE ---
 // Only these doctypes use item/qty/rate/amount + rep rows and a Total Amount widget.
 // Journal Entry, Payment Entry, etc. use their own table shapes and must NOT show it.
-const LINE_ITEM_DOCTYPES = new Set(['Sales Invoice', 'Quotation']);
+const LINE_ITEM_DOCTYPES = new Set(['Sales Invoice', 'Quotation', 'Sales Order']);
 
 function usesLineItems() {
   return LINE_ITEM_DOCTYPES.has(activeDoctype);
