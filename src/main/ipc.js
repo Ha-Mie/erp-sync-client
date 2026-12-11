@@ -161,12 +161,30 @@ ipcMain.handle('doctypes:link-options', async (_event, { linkDoctype, filters })
       if (filters.buying) results = results.filter(r => r.buying === 1);
       if (filters.currency) results = results.filter(r => r.currency === filters.currency);
 
+      // NEW: Filter batches by the selected item
+      if (linkDoctype === 'Batch' && filters.item) {
+        results = results.filter(r => r.item === filters.item);
+      }
+
+      // Filter warehouses by company and hide groups
+      if (linkDoctype === 'Warehouse') {
+        results = results.filter(r => r.is_group !== 1);
+        if (filters.company) {
+          results = results.filter(r => r.company === filters.company);
+        }
+      }
+
       // Account filter — used by Journal Entry (and later Payment Entry)
       if (linkDoctype === 'Account') {
         // 1) Never show group accounts (headers, not postable)
         results = results.filter(r => r.is_group !== 1);
 
-        // 2) Always restrict to the selected company (when provided)
+        // 2) Restrict by account_type when requested (e.g. debit_to wants "Receivable")
+        if (filters.account_type) {
+          results = results.filter(r => r.account_type === filters.account_type);
+        }
+
+        // 3) Always restrict to the selected company (when provided)
         if (filters.company) {
           results = results.filter(r => r.company === filters.company);
         }
@@ -459,10 +477,12 @@ ipcMain.handle('links:sync-doctype', async (_event, linkDoctype) => {
   try {
     let fieldsQuery = '["name"]';
     if (linkDoctype === 'Company')  fieldsQuery = '["name", "default_currency"]';
-    if (linkDoctype === 'Account')  fieldsQuery = '["name", "company", "account_currency", "is_group"]';
+    if (linkDoctype === 'Account')  fieldsQuery = '["name", "company", "account_currency", "is_group", "account_type"]';
     if (linkDoctype === 'Price List') fieldsQuery = '["name", "currency", "selling", "buying"]';
     if (linkDoctype === 'Employee') fieldsQuery = '["name", "employee_name"]';
     if (linkDoctype === 'Item Price') fieldsQuery = '["item_code", "price_list", "currency", "price_list_rate"]';
+    if (linkDoctype === 'Batch') fieldsQuery = '["name", "item", "batch_qty"]';
+    if (linkDoctype === 'Warehouse') fieldsQuery = '["name", "company", "is_group"]';
 
     // Ensure the DocType name is URL encoded (handles spaces correctly)
     const encodedDoctype = encodeURIComponent(linkDoctype);
@@ -504,11 +524,18 @@ ipcMain.handle('links:sync-doctype', async (_event, linkDoctype) => {
             extra = JSON.stringify({
               company: d.company,
               account_currency: d.account_currency,
-              is_group: d.is_group
+              is_group: d.is_group,
+              account_type: d.account_type
             });
           }
           if (linkDoctype === 'Employee') {
             extra = JSON.stringify({ employee_name: d.employee_name });
+          }
+          if (linkDoctype === 'Batch') {
+            extra = JSON.stringify({ item: d.item, batch_qty: d.batch_qty });
+          }
+          if (linkDoctype === 'Warehouse') {
+            extra = JSON.stringify({ company: d.company, is_group: d.is_group });
           }
           insertStmt.run(linkDoctype, d.name, extra);
         });
@@ -526,16 +553,21 @@ ipcMain.handle('links:sync-doctype', async (_event, linkDoctype) => {
 });
 
 // Auto-download Masters
-ipcMain.handle('links:sync-all', async () => {
+// ipcMain.handle('links:sync-all', async () => {
+//   const config = db.prepare(`SELECT * FROM settings`).all();
+//   const settings = {};
+async function performMasterSync() {
   const config = db.prepare(`SELECT * FROM settings`).all();
   const settings = {};
+
   config.forEach(item => settings[item.key] = item.value);
   if (!settings.url) return { success: false, message: "Not logged in" };
 
   const doctypesToSync = [
     "Company", "Customer", "Customer Group", "Supplier", "Supplier Group", "Employee",
     "Item", "Item Group", "UOM", "Territory", "Country", "Designation", "Department", "Account", 
-    "Sales Person", "Currency", "Price List", "Item Price", "Payment Terms Template", "Terms and Conditions"
+    "Sales Person", "Currency", "Price List", "Item Price", "Payment Terms Template", "Terms and Conditions",
+    "Batch", "Warehouse"
   ];
 
   let successCount = 0;
@@ -545,11 +577,13 @@ ipcMain.handle('links:sync-all', async () => {
     try {
       let fieldsQuery = '["name"]';
       if (doctype === 'Company')  fieldsQuery = '["name", "default_currency"]';
-      if (doctype === 'Account')  fieldsQuery = '["name", "company", "account_currency", "is_group"]';
+      if (doctype === 'Account')  fieldsQuery = '["name", "company", "account_currency", "is_group", "account_type"]';
       if (doctype === 'Price List') fieldsQuery = '["name", "currency", "selling", "buying"]';
-      if (doctype === 'Item') fieldsQuery = '["name", "item_name"]';
+      if (doctype === 'Item') fieldsQuery = '["name", "item_name", "has_batch_no"]';
       if (doctype === 'Employee') fieldsQuery = '["name", "employee_name"]';
       if (doctype === 'Item Price') fieldsQuery = '["item_code", "price_list", "currency", "price_list_rate"]';
+      if (doctype === 'Batch') fieldsQuery = '["name", "item", "batch_qty"]';
+      if (doctype === 'Warehouse') fieldsQuery = '["name", "company", "is_group"]';
 
       
       const encodedDoctype = encodeURIComponent(doctype);
@@ -585,7 +619,7 @@ ipcMain.handle('links:sync-all', async () => {
               extra = JSON.stringify({ currency: d.currency, selling: d.selling, buying: d.buying });
             }
             if (doctype === 'Item') {
-              extra = JSON.stringify({ item_name: d.item_name });
+              extra = JSON.stringify({ item_name: d.item_name, has_batch_no: d.has_batch_no });
             }
             if (doctype === 'Company') {
               extra = JSON.stringify({ default_currency: d.default_currency });
@@ -594,11 +628,18 @@ ipcMain.handle('links:sync-all', async () => {
               extra = JSON.stringify({
                 company: d.company,
                 account_currency: d.account_currency,
-                is_group: d.is_group
+                is_group: d.is_group,
+                account_type: d.account_type
               });
             }
             if (doctype === 'Employee') {
               extra = JSON.stringify({ employee_name: d.employee_name });
+            }
+            if (doctype === 'Batch') {
+              extra = JSON.stringify({ item: d.item, batch_qty: d.batch_qty });
+            }
+            if (doctype === 'Warehouse') {
+              extra = JSON.stringify({ company: d.company, is_group: d.is_group });
             }
             insertStmt.run(doctype, d.name, extra);
 
@@ -619,6 +660,10 @@ ipcMain.handle('links:sync-all', async () => {
 
   if (failedDocs.length > 0) return { success: true, message: `Synced ${successCount} lists. Failed: ${failedDocs.join(', ')}` };
   return { success: true, message: `Successfully synced ${successCount} master lists.` };
+}
+
+ipcMain.handle('links:sync-all', async () => {
+  return await performMasterSync();
 });
 
 // ==========================================
@@ -842,4 +887,5 @@ ipcMain.handle('items:get-terms-and-conditions', async (_event, templateName) =>
 
 
 // Export it so main.js can use it
-module.exports = { syncAllPending, runCleanup, clearOldLogs };
+module.exports = { syncAllPending, runCleanup, clearOldLogs, performMasterSync };
+// module.exports = { syncAllPending, runCleanup, clearOldLogs };

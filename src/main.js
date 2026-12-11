@@ -5,7 +5,9 @@ import started from 'electron-squirrel-startup';
 const db = require('./main/database');
 
 // Import all three functions
-const { syncAllPending, runCleanup, clearOldLogs } = require('./main/ipc');
+// const { syncAllPending, runCleanup, clearOldLogs } = require('./main/ipc');
+// Import all functions
+const { syncAllPending, runCleanup, clearOldLogs, performMasterSync } = require('./main/ipc');
 
 if (started) {
   app.quit();
@@ -54,6 +56,16 @@ app.whenReady().then(() => {
       await syncAllPending();
     }
   }, 30000); 
+
+  // Auto-sync master data every 2 hours
+  setInterval(async () => {
+    try {
+      await performMasterSync();
+      console.log("Background master data auto-synced.");
+    } catch (err) {
+      console.error("Background master sync failed:", err.message);
+    }
+  }, 2 * 60 * 60 * 1000); // 2 hours
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

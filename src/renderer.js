@@ -26,7 +26,7 @@ let previousScreen = 'home';
 // --- LINE-ITEM DOCTYPE GATE ---
 // Only these doctypes use item/qty/rate/amount + rep rows and a Total Amount widget.
 // Journal Entry, Payment Entry, etc. use their own table shapes and must NOT show it.
-const LINE_ITEM_DOCTYPES = new Set(['Sales Invoice', 'Quotation', 'Sales Order']);
+const LINE_ITEM_DOCTYPES = new Set(['Sales Invoice', 'Quotation', 'Sales Order', 'Delivery Note', 'Purchase Order', 'Purchase Invoice', 'Purchase Receipt']);
 
 function usesLineItems() {
   return LINE_ITEM_DOCTYPES.has(activeDoctype);
@@ -225,7 +225,8 @@ async function loadLinkManager() {
     "Customer", "Customer Group", "Employee", "Supplier", "Supplier Group",
     "Item", "Item Group", "UOM", "Territory", "Company", "Designation", 
     "Department", "Country", "Account", "Sales Person", "Currency",
-    "Price List", "Item Price", "Payment Terms Template", "Terms and Conditions"
+    "Price List", "Item Price", "Payment Terms Template", "Terms and Conditions",
+    "Batch", "Warehouse"
   ];
   
   listContainer.innerHTML = doctypesToManage.map(dt => {
@@ -459,10 +460,27 @@ function renderSingleField(field, existingData) {
   
   const required = field.req || field.required ? 'required' : '';
   const label = (field.req || field.required) ? `${field.label} *` : field.label;
-  
-  const val = existingData[fieldName] !== undefined 
+
+  let val = existingData[fieldName] !== undefined 
     ? existingData[fieldName] 
     : (field.default || '');
+
+  // NEW: Handle "Now" for Time fields
+  if (fieldType === 'Time' && val === 'Now') {
+    const now = new Date();
+    val = now.toTimeString().slice(0, 5); // Gives "HH:MM"
+  }
+
+  // NEW: Handle "Today" for Date fields
+  if (fieldType === 'Date' && val === 'Today') {
+    const now = new Date();
+    // Get local YYYY-MM-DD
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const day = String(now.getDate()).padStart(2, '0');
+    val = `${year}-${month}-${day}`;
+  }
+  
 
   const isWide = fieldType === 'Text' || fieldType === 'Small Text' || fieldType === 'Table';
   const colSpan = isWide ? 'grid-column: span 4;' : '';
@@ -493,9 +511,17 @@ function renderSingleField(field, existingData) {
     html += `<label style="font-size: 13px; font-weight: bold; color: #444; margin-bottom: 8px; display: block;">${label}</label>`;
     
     if (fieldType === 'Link') {
+      // If there is a saved value, make it 'selected'
+      const isSelected = val ? 'selected' : '';
       html += `<select id="field-${fieldName}" ${required} style="padding: 10px; font-size: 14px; width: 100%;">
-                 <option value="${val}">${val || 'Loading...'}</option>
+                 <option value="${val}" ${isSelected}>${val || 'Loading...'}</option>
                </select>`;
+    // }
+
+    // if (fieldType === 'Link') {
+    //   html += `<select id="field-${fieldName}" ${required} style="padding: 10px; font-size: 14px; width: 100%;">
+    //              <option value="${val}">${val || 'Loading...'}</option>
+    //            </select>`;
     } else if (isWide) {
       html += `<textarea id="field-${fieldName}" ${required} rows="4" style="padding: 10px; font-size: 14px; width: 100%;">${val}</textarea>`;
     } else if (fieldType === 'Select') {
@@ -505,7 +531,14 @@ function renderSingleField(field, existingData) {
       html += `</select>`;
     } else if (fieldType === 'Date') {
       html += `<input type="date" id="field-${fieldName}" value="${val}" ${required} style="padding: 10px; font-size: 14px; width: 100%;">`;
-    } else if (['Int', 'Float', 'Currency'].includes(fieldType)) {
+    } else if (fieldType === 'Time') {
+      html += `<input type="time" id="field-${fieldName}" value="${val}" ${required} style="padding: 10px; font-size: 14px; width: 100%;">`;
+    } else if (fieldType === 'Currency') {
+      const formattedVal = val !== '' && val !== null && val !== undefined && !isNaN(val)
+        ? Number(val).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+        : '';
+      html += `<input type="text" id="field-${fieldName}" value="${formattedVal}" ${required} class="currency-input" style="padding: 10px; font-size: 14px; width: 100%;">`;
+    } else if (['Int', 'Float'].includes(fieldType)) {
       html += `<input type="number" step="any" id="field-${fieldName}" value="${val}" ${required} style="padding: 10px; font-size: 14px; width: 100%;">`;
     } else {
       html += `<input type="text" id="field-${fieldName}" value="${val}" ${required} style="padding: 10px; font-size: 14px; width: 100%;">`;
@@ -517,6 +550,16 @@ function renderSingleField(field, existingData) {
 
 // --- HELPER: ATTACH LISTENERS ---
 async function attachFormListeners(existingData = {}) {
+  // Format currency inputs on blur (both main form fields and JE child rows)
+  const formatCurrency = (e) => {
+    const raw = parseFloat(e.target.value.replace(/,/g, '')) || 0;
+    if (e.target.value.trim() === '') return;
+    e.target.value = raw.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  };
+
+  document.querySelectorAll('.currency-input').forEach(el => el.addEventListener('blur', formatCurrency));
+  document.querySelectorAll('.child-input[data-field="debit_in_account_currency"], .child-input[data-field="credit_in_account_currency"]').forEach(el => el.addEventListener('blur', formatCurrency));
+
   // 1. Load Link Options
   for (const field of activeSchema) {
     const fieldType = field.fieldtype || field.type;
@@ -555,6 +598,76 @@ async function attachFormListeners(existingData = {}) {
     });
   }
 
+  // ==============================================================================
+  // NEW: Handle Payment Entry Party properly
+  const pePartyType = document.getElementById('field-party_type');
+  const peParty = document.getElementById('field-party');
+
+  if (pePartyType && peParty) {
+    
+    // Helper function to load parties and preserve the selected value
+    const loadParties = (selectedType, currentParty) => {
+      if (!selectedType) {
+        peParty.innerHTML = `<option value="">Select Party Type first...</option>`;
+        return;
+      }
+      peParty.innerHTML = '<option value="">Loading...</option>';
+      
+      window.api.getLinkOptions(selectedType, '').then(options => {
+        let optsHTML = `<option value="">Select...</option>`;
+        options.forEach(opt => {
+          // Re-select the saved party if it matches
+          const isSelected = opt.value === currentParty ? 'selected' : '';
+          optsHTML += `<option value="${opt.value}" ${isSelected}>${opt.label}</option>`;
+        });
+        peParty.innerHTML = optsHTML;
+      });
+    };
+
+    // 1. Initial Load (when opening the form)
+    if (pePartyType.value) {
+      const savedParty = existingData['party'] || peParty.value || '';
+      loadParties(pePartyType.value, savedParty);
+    }
+
+    // 2. Handle user changing the Party Type manually
+    pePartyType.addEventListener('change', (e) => {
+      loadParties(e.target.value, ''); // Clear party when type changes
+    });
+  }
+  // ===========================================================================
+
+  // =============================================================================
+  // NEW: Hide Party Type and Party if Payment Type is "Internal Transfer"
+  const pePaymentType = document.getElementById('field-payment_type');
+  const pePartyTypeField = document.getElementById('field-party_type');
+  const pePartyField = document.getElementById('field-party');
+
+  if (pePaymentType && pePartyTypeField && pePartyField) {
+    // Find the parent containers so we can hide the whole field (label + input)
+    const pePartyTypeWrapper = pePartyTypeField.closest('.form-group');
+    const pePartyWrapper = pePartyField.closest('.form-group');
+
+    const togglePartyFields = () => {
+      if (pePaymentType.value === 'Internal Transfer') {
+        if (pePartyTypeWrapper) pePartyTypeWrapper.style.display = 'none';
+        if (pePartyWrapper) pePartyWrapper.style.display = 'none';
+      } else {
+        if (pePartyTypeWrapper) pePartyTypeWrapper.style.display = 'block';
+        if (pePartyWrapper) pePartyWrapper.style.display = 'block';
+      }
+    };
+
+    // 1. Run once when the form loads
+    togglePartyFields();
+
+    // 2. Run every time the user changes the Payment Type
+    pePaymentType.addEventListener('change', togglePartyFields);
+  }
+
+  //================================================================================
+
+
   // 1b. Attach listeners to Company and Multi-Currency to refresh Account dropdowns
   const companyField = document.getElementById('field-company');
   const multiCurrencyField = document.getElementById('field-multi_currency');
@@ -579,6 +692,43 @@ async function attachFormListeners(existingData = {}) {
 
   if (companyField) companyField.addEventListener('change', refreshAccountRows);
   if (multiCurrencyField) multiCurrencyField.addEventListener('change', refreshAccountRows);
+
+  // NEW: Auto-filter Warehouse based on selected Company
+  const warehouseSelect = document.getElementById('field-warehouse') || document.querySelector('.child-input[data-field="warehouse"]');
+  if (warehouseSelect) {
+    const refreshWarehouse = async () => {
+      const compVal = companyField ? companyField.value : '';
+      if (!compVal) return;
+      
+      const currentVal = warehouseSelect.value;
+      warehouseSelect.innerHTML = '<option value="">Loading...</option>';
+      
+      const options = await window.api.getLinkOptions('Warehouse', { company: compVal });
+      let optsHTML = `<option value="">Select...</option>`;
+      options.forEach(opt => {
+        optsHTML += `<option value="${opt.value}" ${opt.value === currentVal ? 'selected' : ''}>${opt.label}</option>`;
+      });
+      warehouseSelect.innerHTML = optsHTML;
+    };
+
+    // Load on open
+    refreshWarehouse();
+
+    // Reload if company changes
+    if (companyField) {
+      companyField.addEventListener('change', refreshWarehouse);
+    }
+  }
+
+  // NEW: Auto-fill Received Amount when Paid Amount is entered
+  const paidAmountInput = document.getElementById('field-paid_amount');
+  const receivedAmountInput = document.getElementById('field-received_amount');
+
+  if (paidAmountInput && receivedAmountInput) {
+    paidAmountInput.addEventListener('input', (e) => {
+      receivedAmountInput.value = e.target.value;
+    });
+  }
 
   // 2. Attach Child Table Add Row
   document.querySelectorAll('.btn-add-row').forEach(btn => {
@@ -609,6 +759,12 @@ async function attachFormListeners(existingData = {}) {
           { fieldname: 'rate', label: 'Rate', fieldtype: 'Currency' },
           { fieldname: 'amount', label: 'Amount', fieldtype: 'Currency', readOnly: true }
         ];
+
+        // Batch-enabled doctypes: Batch No + Use Serial/Batch flag
+        if (parentDoctype === 'Delivery Note' || parentDoctype === 'Purchase Receipt') {
+          fieldsToRender.splice(1, 0, { fieldname: 'batch_no', label: 'Batch No', fieldtype: 'Link', options: 'Batch' });
+          fieldsToRender.push({ fieldname: 'use_serial_batch_fields', label: 'Use Serial/Batch', fieldtype: 'Check', readOnly: true });
+        }
 
         // ONLY add the "Rep" column if we are on a Sales Invoice or Quotation
         if (parentDoctype === 'Sales Invoice' || parentDoctype === 'Quotation') {
@@ -642,8 +798,15 @@ async function attachFormListeners(existingData = {}) {
           selectHTML += `</select>`;
           rowHTML += selectHTML;
         } else if (childField.readOnly) {
-          // NEW: Make amount read-only
-          rowHTML += `<input type="text" class="child-input" data-field="${childField.fieldname}" readonly style="margin: 0; padding: 5px; font-size: 12px; width: 100%; box-sizing: border-box; background-color: #f3f4f6; color: #666;">`;
+          // If it's a Check field, render a disabled checkbox
+          if (childField.fieldtype === 'Check') {
+            rowHTML += `<div style="display: flex; justify-content: center; align-items: center; height: 30px;">
+                          <input type="checkbox" class="child-input" data-field="${childField.fieldname}" disabled style="width: auto; cursor: not-allowed;">
+                        </div>`;
+          } else {
+            // Otherwise, render a read-only text input (like the Amount field)
+            rowHTML += `<input type="text" class="child-input" data-field="${childField.fieldname}" readonly style="margin: 0; padding: 5px; font-size: 12px; width: 100%; box-sizing: border-box; background-color: #f3f4f6; color: #666;">`;
+          }
         } else {
           rowHTML += `<input type="text" class="child-input" data-field="${childField.fieldname}" placeholder="${childField.label}" style="margin: 0; padding: 5px; font-size: 12px; width: 100%; box-sizing: border-box;">`;
         }
@@ -702,24 +865,9 @@ async function attachFormListeners(existingData = {}) {
         }
       };
 
-      if (itemSelect) {
-        itemSelect.addEventListener('change', async (e) => {
-          const selectedItem = e.target.value;
-          const priceListEl = document.getElementById('field-selling_price_list') || document.getElementById('field-price_list');
-          
-          if (selectedItem && priceListEl && priceListEl.value) {
-            const res = await window.api.getItemRate(selectedItem, priceListEl.value);
-            const rateInput = document.querySelector(`#${rowId} .child-input[data-field="rate"]`);
-            
-            if (rateInput) {
-              // rateInput.value = res.rate || 0;
-              // Format the fetched rate with thousand separators
-              rateInput.value = (res.rate || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-              calculateRowAmount(); // <-- Calculate amount immediately
-            }
-          }
-        });
-      }
+
+
+      attachItemChangeHandler(itemSelect, rowId, parentDoctype);
 
       // Attach listeners to Qty and Rate to recalculate on change
       const qtyListener = document.querySelector(`#${rowId} .child-input[data-field="qty"]`);
@@ -761,6 +909,17 @@ async function attachFormListeners(existingData = {}) {
           }
         });
       }
+
+      // Format JE debit/credit inputs on blur (new rows)
+      ['debit_in_account_currency', 'credit_in_account_currency'].forEach(fname => {
+        const el = document.querySelector(`#${rowId} .child-input[data-field="${fname}"]`);
+        if (!el) return;
+        el.addEventListener('blur', (e) => {
+          if (e.target.value.trim() === '') return;
+          const raw = parseFloat(e.target.value.replace(/,/g, '')) || 0;
+          e.target.value = raw.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        });
+      });
       
       document.querySelector(`#${rowId} .btn-remove-row`).addEventListener('click', () => {
         document.getElementById(rowId).remove();
@@ -781,7 +940,7 @@ async function attachFormListeners(existingData = {}) {
       const tableBody = document.getElementById(`table-body-${fieldName}`);
       const rows = existingData[fieldName];
       
-            let fieldsToRender = [];
+      let fieldsToRender = [];
       if (activeDoctype === 'Journal Entry') {
         fieldsToRender = [
           { fieldname: 'account', label: 'Account', fieldtype: 'Link', options: 'Account' },
@@ -797,6 +956,12 @@ async function attachFormListeners(existingData = {}) {
           { fieldname: 'rate', label: 'Rate', fieldtype: 'Currency' },
           { fieldname: 'amount', label: 'Amount', fieldtype: 'Currency', readOnly: true }
         ];
+
+        // Batch-enabled doctypes: Batch No + Use Serial/Batch flag
+        if (activeDoctype === 'Delivery Note' || activeDoctype === 'Purchase Receipt') {
+          fieldsToRender.splice(1, 0, { fieldname: 'batch_no', label: 'Batch No', fieldtype: 'Link', options: 'Batch' });
+          fieldsToRender.push({ fieldname: 'use_serial_batch_fields', label: 'Use Serial/Batch', fieldtype: 'Check', readOnly: true });
+        }
 
         if (activeDoctype === 'Sales Invoice' || activeDoctype === 'Quotation') {
           const repFieldname = activeDoctype === 'Quotation' ? 'custom_sales_person' : 'custom_sales_partner';
@@ -821,7 +986,25 @@ async function attachFormListeners(existingData = {}) {
           rowHTML += `<label style="font-size: 11px; color: #666; display: block; margin-bottom: 4px;">${childField.label}</label>`;
           
           if (childField.fieldtype === 'Link') {
-            rowHTML += `<select class="child-input" data-field="${childField.fieldname}" style="margin: 0; padding: 5px; font-size: 12px; width: 100%; box-sizing: border-box;"><option value="${val}">${val || 'Loading...'}</option></select>`;
+            const savedBatch = rowData.batch_no || '';
+            const isBatchField = childField.fieldname === 'batch_no';
+            const redBorder = isBatchField && savedBatch ? 'border: 2px solid #dc3545;' : '';
+            
+            let optionsHTML = `<option value="">Select...</option>`;
+            
+            if (isBatchField && savedBatch) {
+              optionsHTML = `<option value="${savedBatch}" selected>${savedBatch}</option>`;
+            } else if (rowData[childField.fieldname]) {
+              optionsHTML = `<option value="${rowData[childField.fieldname]}" selected>${rowData[childField.fieldname]}</option>`;
+            }
+
+            // Store the saved batch in a data attribute so applyItemSelection can find it
+            const savedBatchAttr = isBatchField ? `data-saved-batch="${savedBatch}"` : '';
+
+            rowHTML += `<select class="child-input" data-field="${childField.fieldname}" ${savedBatchAttr} style="margin: 0; padding: 5px; font-size: 12px; width: 100%; box-sizing: border-box; ${redBorder}">
+                          ${optionsHTML}
+                        </select>`;
+
           } else if (childField.fieldtype === 'Select') {
             const opts = (childField.options || '').split('\n');
             let selectHTML = `<select class="child-input" data-field="${childField.fieldname}" style="margin: 0; padding: 5px; font-size: 12px; width: 100%; box-sizing: border-box;"><option value="">Select...</option>`;
@@ -832,6 +1015,17 @@ async function attachFormListeners(existingData = {}) {
             // NEW: Make amount read-only and formatted
             const formattedVal = Number(val) ? Number(val).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '0.00';
             rowHTML += `<input type="text" class="child-input" data-field="${childField.fieldname}" value="${formattedVal}" readonly style="margin: 0; padding: 5px; font-size: 12px; width: 100%; box-sizing: border-box; background-color: #f3f4f6; color: #666;">`;
+          } else if (childField.fieldtype === 'Check') {
+            const isChecked = (val == 1 || val === '1' || val === true) ? 'checked' : '';
+            // const isChecked = (val === 1 || val === '1' || val === true || String(val) === '1') ? 'checked' : '';
+            rowHTML += `<div style="display: flex; justify-content: center; align-items: center; height: 30px;">
+                          <input type="checkbox" class="child-input" data-field="${childField.fieldname}" disabled ${isChecked} style="width: auto; cursor: not-allowed;">
+                        </div>`;
+          } else if (childField.fieldtype === 'Currency') {
+            const formattedVal = val !== '' && val !== null && val !== undefined && !isNaN(val)
+              ? Number(val).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+              : '';
+            rowHTML += `<input type="text" class="child-input" data-field="${childField.fieldname}" value="${formattedVal}" placeholder="${childField.label}" style="margin: 0; padding: 5px; font-size: 12px; width: 100%; box-sizing: border-box;">`;
           } else {
             rowHTML += `<input type="text" class="child-input" data-field="${childField.fieldname}" value="${val}" placeholder="${childField.label}" style="margin: 0; padding: 5px; font-size: 12px; width: 100%; box-sizing: border-box;">`;
           }
@@ -840,6 +1034,17 @@ async function attachFormListeners(existingData = {}) {
         
         rowHTML += `<button type="button" class="btn-remove-row" style="background: #dc3545; padding: 5px 10px; width: auto; margin: 0; height: 30px;">X</button></div>`;
         tableBody.insertAdjacentHTML('beforeend', rowHTML);
+
+        // Safety net: a saved batch implies the item was batch-enabled.
+        // Mark required synchronously so Update works even before the change event fires.
+        if ((activeDoctype === 'Delivery Note' || activeDoctype === 'Purchase Receipt') && rowData.batch_no) {
+          const batchEl = document.querySelector(`#${rowId} .child-input[data-field="batch_no"]`);
+          if (batchEl) {
+            batchEl.dataset.batchRequired = '1';
+            batchEl.required = true;
+            batchEl.style.border = '2px solid #dc3545';
+          }
+        }
 
         // NEW: Calculate total when loading existing row
         calculateTotal(fieldName);
@@ -865,14 +1070,32 @@ async function attachFormListeners(existingData = {}) {
                   };
                }
 
-               window.api.getLinkOptions(linkDocType, parentFilters).then(options => {
-                const currentVal = rowData[childField.fieldname] || '';
-                let optsHTML = `<option value="">Select...</option>`;
-                options.forEach(opt => { optsHTML += `<option value="${opt.value}" ${opt.value === currentVal ? 'selected' : ''}>${opt.label}</option>`; });
-                childSelect.innerHTML = optsHTML;
-              });
+               // For Batch, we need to fetch the batches specifically for the saved item
+               if (childField.fieldname === 'batch_no' && rowData.item_code) {
+                 window.api.getLinkOptions('Batch', { item: rowData.item_code }).then(options => {
+                   const currentVal = rowData[childField.fieldname] || '';
+                   let optsHTML = `<option value="">Select Batch...</option>`;
+                   options.forEach(opt => { optsHTML += `<option value="${opt.value}" ${opt.value === currentVal ? 'selected' : ''}>${opt.label}</option>`; });
+                   childSelect.innerHTML = optsHTML;
+                 });
+               } else {
+                 window.api.getLinkOptions(linkDocType, parentFilters).then(options => {
+                  const currentVal = rowData[childField.fieldname] || '';
+                  let optsHTML = `<option value="">Select...</option>`;
+                  options.forEach(opt => { optsHTML += `<option value="${opt.value}" ${opt.value === currentVal ? 'selected' : ''}>${opt.label}</option>`; });
+                  childSelect.innerHTML = optsHTML;
+                });
+               }
+
             }
           }
+        }
+
+        // Attach the handler, but trigger it manually with a flag so it doesn't wipe the saved data
+        const itemSelect = document.querySelector(`#${rowId} .child-input[data-field="item_code"]`);
+        if (itemSelect) {
+          attachItemChangeHandler(itemSelect, rowId, activeDoctype);
+          applyItemSelection(rowId, activeDoctype, () => false, true); // true = isFormLoading
         }
 
         // --- NEW: Make Party field depend on Party Type in Edit Mode ---
@@ -895,7 +1118,7 @@ async function attachFormListeners(existingData = {}) {
           });
         }
 
-                // --- NEW: Recalculate Amount when editing existing rows ---
+        // --- NEW: Recalculate Amount when editing existing rows ---
         const qtyInput = document.querySelector(`#${rowId} .child-input[data-field="qty"]`);
         const rateInput = document.querySelector(`#${rowId} .child-input[data-field="rate"]`);
         const amountInput = document.querySelector(`#${rowId} .child-input[data-field="amount"]`);
@@ -923,6 +1146,19 @@ async function attachFormListeners(existingData = {}) {
           // Run once on load to ensure the amount is correct for existing data
           calculateRow();
         }
+
+        // Format JE debit/credit inputs on blur (new rows)
+        ['debit_in_account_currency', 'credit_in_account_currency'].forEach(fname => {
+          const el = document.querySelector(`#${rowId} .child-input[data-field="${fname}"]`);
+          if (!el) return;
+          el.addEventListener('blur', (e) => {
+            if (e.target.value.trim() === '') return;
+            const raw = parseFloat(e.target.value.replace(/,/g, '')) || 0;
+            e.target.value = raw.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+          });
+        });
+
+        // document.querySelector(`#${rowId} .btn-remove-row`).addEventListener('click', () => {
 
         document.querySelector(`#${rowId} .btn-remove-row`).addEventListener('click', () => {
           document.getElementById(rowId).remove();
@@ -953,12 +1189,22 @@ function extractFormData() {
             const fname = input.getAttribute('data-field');
             let val = input.value;
             
-            // Remove commas from formatted numbers before converting
-            if (fname === 'amount' || fname === 'rate') {
+            // Handle Checkboxes
+            if (input.type === 'checkbox' || fname === 'use_serial_batch_fields') {
+              val = input.checked ? 1 : 0;
+              // val = (input.checked || input.hasAttribute('checked')) ? 1 : 0;
+            } 
+            // Remove commas from formatted numbers
+            else if (['amount', 'rate', 'debit_in_account_currency', 'credit_in_account_currency'].includes(fname)) {
               val = val.replace(/,/g, '');
             }
+
+            // If it's the batch_no field and the value is empty, try to grab the selected option
+            if (fname === 'batch_no' && !val && input.selectedOptions.length > 0) {
+              val = input.selectedOptions[0].value;
+            }
             
-            rowData[fname] = !isNaN(val) && val !== '' ? Number(val) : val;
+            rowData[fname] = (input.type !== 'checkbox' && !isNaN(val) && val !== '') ? Number(val) : val;
           });
           
           // --- NEW: Throw errors instead of returning null ---
@@ -978,12 +1224,42 @@ function extractFormData() {
             if (activeDoctype === 'Quotation' && (!rowData.custom_sales_person || String(rowData.custom_sales_person).trim() === '')) {
               throw new Error(`Row #${rows.length + 1}: Rep is mandatory.`);
             }
+            // ==============================================================
             if (activeDoctype === 'Sales Invoice' && (!rowData.custom_sales_partner || String(rowData.custom_sales_partner).trim() === '')) {
               throw new Error(`Row #${rows.length + 1}: Rep is mandatory.`);
             }
           }
 
+          // // Force the checkbox to match the item's batch status before saving
+          // if (activeDoctype === 'Delivery Note' || activeDoctype === 'Purchase Receipt') {
+          //   const checkbox = rowEl.querySelector('.child-input[data-field="use_serial_batch_fields"]');
+          //   if (checkbox) {
+          //     // Find the item in the cache to see if it has batches
+          //     const items = await window.api.getLinkOptions('Item', {});
+          //     const item = items.find(i => i.value === rowData.item_code);
+          //     const isBatchItem = !!(item && Number(item.has_batch_no) === 1);
+              
+          //     // Force the value to 1 or 0 based on the item
+          //     rowData.use_serial_batch_fields = isBatchItem ? 1 : 0;
+          //   }
+          // }
+
+          // --- Batch enforcement for Delivery Note / Purchase Receipt ---
+          if (activeDoctype === 'Delivery Note' || activeDoctype === 'Purchase Receipt') {
+            const batchSelect = rowEl.querySelector('.child-input[data-field="batch_no"]');
+            const batchRequired = !!batchSelect && (
+              batchSelect.dataset.batchRequired === '1' ||
+              // Fallback: a populated dropdown means this item is batch-enabled
+              (batchSelect.options.length > 1 && batchSelect.dataset.batchRequired !== '0')
+            );
+
+            if (batchRequired && (!rowData.batch_no || String(rowData.batch_no).trim() === '')) {
+              throw new Error(`Row #${rows.length + 1}: Batch No is mandatory for this batch-enabled item.`);
+            }
+          }
+
           rows.push(rowData);
+
         }
       }
       data[fieldName] = rows;
@@ -994,8 +1270,16 @@ function extractFormData() {
     } else {
       const el = document.getElementById(`field-${fieldName}`);
       if (el) {
-        const val = fieldType === 'Check' ? (el.checked ? 1 : 0) : el.value;
+        let val = fieldType === 'Check' ? (el.checked ? 1 : 0) : el.value;
+        if (fieldType === 'Currency' && typeof val === 'string') {
+          val = val.replace(/,/g, '');
+          if (val !== '') val = Number(val);
+        }
+
         data[fieldName] = val;
+
+        // const val = fieldType === 'Check' ? (el.checked ? 1 : 0) : el.value;
+        // data[fieldName] = val;
         
         if ((field.req || field.required) && (val === '' || val === null || val === undefined)) {
           missingFields.push(field.label);
@@ -1245,6 +1529,9 @@ window.openRecordForm = async (localId, isReadOnly = false) => {
   const record = records.find(r => r.local_id === localId);
   const existingData = record ? JSON.parse(record.data) : {};
 
+  const isSynced = !!record.server_name;
+  const isReady = record.is_ready_to_sync === 1;
+
   const config = formConfigs[activeDoctype];
 
   if (config) {
@@ -1257,10 +1544,23 @@ window.openRecordForm = async (localId, isReadOnly = false) => {
     
     // Generate the HTML using our new function
     let formHTML = await generateFormHTML(config, existingData);
+
+    // --- NEW: Add Print Button if Synced or Ready to Sync ---
+    if (isSynced || isReady) {
+      const printButtonHTML = `
+        <div style="display: flex; justify-content: flex-end; margin-bottom: 15px;">
+          <button id="btn-print-record" style="background: #3b82f6; color: white; border: none; padding: 8px 16px; border-radius: 4px; cursor: pointer; font-size: 14px; display: flex; align-items: center; gap: 8px;">
+            <i class="fas fa-print"></i> Print
+          </button>
+        </div>
+      `;
+      // Prepend the button to the form HTML
+      formHTML = printButtonHTML + formHTML;
+    }
     
     // Add buttons (Update, Ready, Delete)
     if (!isReadOnly) {
-      const isReady = record.is_ready_to_sync === 1;
+      // const isReady = record.is_ready_to_sync === 1;
       const readyBtnText = isReady ? "Mark as Draft" : "Mark as Ready for Sync";
       const readyBtnColor = isReady ? "#f59e0b" : "#10b981"; 
       
@@ -1274,6 +1574,15 @@ window.openRecordForm = async (localId, isReadOnly = false) => {
     }
     
     formContainer.innerHTML = formHTML;
+
+    // Attach Print Button Listener
+    const printBtn = document.getElementById('btn-print-record');
+    if (printBtn) {
+      printBtn.addEventListener('click', () => {
+        // We will replace this with the real print logic next!
+        alert(`Print logic for ${activeDoctype} will go here.`);
+      });
+    }
     
     // Attach tab switching logic
     if (config.tabs) {
@@ -1696,6 +2005,126 @@ setInterval(() => {
     refreshListSilently(activeDoctype);
   }
 }, 5000);
+
+
+// --- Item-change helpers (batch safety + race guard) ---
+const itemChangeTokens = new WeakMap();
+
+async function applyItemSelection(rowId, parentDoctype, isStale, isFormLoading = false) {
+  const itemSelect = document.querySelector(`#${rowId} .child-input[data-field="item_code"]`);
+  if (!itemSelect) return;
+
+  const selectedItem = itemSelect.value;
+  const isBatchDoctype = parentDoctype === 'Delivery Note' || parentDoctype === 'Purchase Receipt';
+  const batchInput = document.querySelector(`#${rowId} .child-input[data-field="batch_no"]`);
+  const serialBatchCheckbox = document.querySelector(`#${rowId} .child-input[data-field="use_serial_batch_fields"]`);
+
+  // --- No item selected: reset everything ---
+  if (!selectedItem) {
+    if (batchInput && isBatchDoctype) {
+      batchInput.dataset.batchRequired = '0';
+      batchInput.required = false;
+      batchInput.style.border = '';
+      batchInput.value = '';
+      batchInput.innerHTML = `<option value="">Select Item first...</option>`;
+    }
+    if (serialBatchCheckbox && isBatchDoctype) {
+      serialBatchCheckbox.checked = false;
+    }
+    return;
+  }
+
+  // --- Look up the item ---
+  const items = await window.api.getLinkOptions('Item', {});
+  if (isStale()) return;
+
+  const itemData = items.find(i => i.value === selectedItem);
+  const isBatchItem = !!(itemData && Number(itemData.has_batch_no) === 1);
+
+  // --- Batch rules ---
+  if (batchInput && isBatchDoctype) {
+    // If the form is just loading, we keep the saved batch value. Otherwise, we clear it.
+    const savedBatch = isFormLoading ? (batchInput.dataset.savedBatch || batchInput.value || '') : '';
+
+    batchInput.dataset.batchRequired = isBatchItem ? '1' : '0';
+    batchInput.required = isBatchItem;
+    batchInput.style.border = isBatchItem ? '2px solid #dc3545' : '';
+
+    if (isBatchItem) {
+      const batches = await window.api.getLinkOptions('Batch', { item: selectedItem });
+      if (isStale()) return;
+
+      let optsHTML = `<option value="">Select Batch...</option>`;
+      batches.forEach(b => {
+        // Select the saved batch if we are loading
+        const isSelected = (b.value === savedBatch) ? 'selected' : '';
+        optsHTML += `<option value="${b.value}" ${isSelected}>${b.label}</option>`;
+      });
+      batchInput.innerHTML = optsHTML;
+    } else {
+      batchInput.value = '';
+      batchInput.innerHTML = `<option value="">Not a batch item</option>`;
+    }
+  }
+
+  // --- Use Serial/Batch checkbox ---
+  if (serialBatchCheckbox && isBatchDoctype) {
+    if (isFormLoading) {
+      // On load, we do NOTHING. Let the HTML's `checked` attribute 
+      // (which reflects what was saved in the database) stand.
+      // (No action needed here, the HTML already handled it)
+    } else {
+      // If the user manually changes the item, update it based on the new item
+      serialBatchCheckbox.checked = isBatchItem;
+    }
+  }
+
+  // --- Price list / rate lookup ---
+  const priceListEl = document.getElementById('field-selling_price_list')
+                   || document.getElementById('field_buying_price_list')
+                   || document.getElementById('field-price_list');
+
+  if (priceListEl && priceListEl.value) {
+    const res = await window.api.getItemRate(selectedItem, priceListEl.value);
+    if (isStale()) return;
+
+    const rateInput = document.querySelector(`#${rowId} .child-input[data-field="rate"]`);
+    if (rateInput) {
+      rateInput.value = (res.rate || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+      const qtyInput = document.querySelector(`#${rowId} .child-input[data-field="qty"]`);
+      const amountInput = document.querySelector(`#${rowId} .child-input[data-field="amount"]`);
+      if (qtyInput && amountInput) {
+        const qty = parseFloat(qtyInput.value) || 0;
+        const rate = parseFloat(rateInput.value.replace(/,/g, '')) || 0;
+        amountInput.value = (qty * rate).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+        const tableBody = qtyInput.closest('[id^="table-body-"]');
+        if (tableBody) calculateTotal(tableBody.id.replace('table-body-', ''));
+      }
+    }
+  }
+}
+
+function attachItemChangeHandler(itemSelect, rowId, parentDoctype) {
+  if (!itemSelect || itemSelect.dataset.itemChangeBound === '1') return;
+  itemSelect.dataset.itemChangeBound = '1';
+
+  itemSelect.addEventListener('change', async () => {
+    const token = (itemChangeTokens.get(itemSelect) || 0) + 1;
+    itemChangeTokens.set(itemSelect, token);
+    const isStale = () => itemChangeTokens.get(itemSelect) !== token;
+
+    try {
+      // When the user manually changes the item, isFormLoading is false
+      await applyItemSelection(rowId, parentDoctype, isStale, false);
+    } catch (err) {
+      console.error('Item change handler failed:', err);
+    }
+  });
+}
+// --- END item-change helpers ---
+
 
 // Calculate the total amount
 function calculateTotal(tableFieldName) {
