@@ -1,5 +1,7 @@
 import '@fortawesome/fontawesome-free/css/all.min.css';
+import nunjucks from 'nunjucks'; 
 import { formConfigs } from './formConfigs.js';
+import { printTemplates } from './printTemplates.js';
 
 const screens = {
   login: document.getElementById('login-page'),
@@ -671,6 +673,110 @@ async function attachFormListeners(existingData = {}) {
   // 1b. Attach listeners to Company and Multi-Currency to refresh Account dropdowns
   const companyField = document.getElementById('field-company');
   const multiCurrencyField = document.getElementById('field-multi_currency');
+
+    // --- NEW: Default Currency and Auto-select Receivable/Payable ---
+  const currencyField = document.getElementById('field-currency');
+  const debitToField = document.getElementById('field-debit_to');
+  const creditToField = document.getElementById('field-credit_to');
+
+  const setDefaultAccount = async () => {
+    if (!currencyField) return;
+    const curr = currencyField.value;
+    if (!curr) return;
+
+    const compVal = companyField ? companyField.value : '';
+    
+    let accountType = null;
+    let targetField = null;
+    
+    if (activeDoctype === 'Sales Invoice' && debitToField) {
+      accountType = 'Receivable';
+      targetField = debitToField;
+    } else if (activeDoctype === 'Purchase Invoice' && creditToField) {
+      accountType = 'Payable';
+      targetField = creditToField;
+    }
+
+    if (!accountType || !targetField) return;
+
+    // We pass multi_currency: true to skip the secondary default-currency filter 
+    // in the backend, relying ONLY on our strict 'currency' filter.
+    const accounts = await window.api.getLinkOptions('Account', { 
+      company: compVal, 
+      account_type: accountType,
+      currency: curr,
+      multi_currency: true 
+    });
+
+    if (accounts.length > 0) {
+      const bestAccount = accounts[0];
+      
+      // 1. Check if the option actually exists in the dropdown yet
+      let exists = Array.from(targetField.options).some(opt => opt.value === bestAccount.value);
+      
+      // 2. If it doesn't exist (because the main form loop hasn't finished), add it manually!
+      if (!exists) {
+        const opt = document.createElement('option');
+        opt.value = bestAccount.value;
+        opt.text = bestAccount.label;
+        targetField.appendChild(opt);
+      }
+      
+      // 3. Now it is guaranteed to select successfully
+      targetField.value = bestAccount.value;
+      console.log(`Auto-selected ${accountType}:`, bestAccount.value);
+    } else {
+      targetField.value = '';
+      console.log(`No ${accountType} found for currency: ${curr}`);
+    }
+
+    // if (accounts.length > 0) {
+    //   targetField.value = accounts[0].value;
+    //   console.log(`Auto-selected ${accountType}:`, accounts[0].value);
+    // } else {
+    //   targetField.value = '';
+    //   console.log(`No ${accountType} found for currency: ${curr}`);
+    // }
+  };
+
+  const setCompanyCurrency = async () => {
+    if (!currencyField) return;
+    
+    // If currency is already filled, just run setDefaultAccount and return
+    if (currencyField.value && currencyField.value.trim() !== '') {
+       setDefaultAccount();
+       return;
+    }
+
+    const compVal = companyField ? companyField.value : '';
+    if (!compVal) return;
+
+    const curr = await window.api.getCompanyCurrency(compVal);
+    if (curr) {
+      currencyField.value = curr;
+    }
+    
+    // CRITICAL FIX: Now that the currency is populated, trigger the account fetch!
+    setDefaultAccount();
+  };
+
+  if (companyField && currencyField) {
+    // 1. Trigger when Company changes
+    companyField.addEventListener('change', setCompanyCurrency);
+    
+    // 2. Trigger when User manually changes Currency
+    currencyField.addEventListener('change', setDefaultAccount);
+
+    // 3. Trigger on form load (for New Records)
+    if (!activeLocalId) {
+      if (!currencyField.value) {
+        setCompanyCurrency(); // Fetches currency, THEN calls setDefaultAccount
+      } else {
+        setDefaultAccount(); // Currency is already there, fetch account immediately
+      }
+    }
+  }
+  // -------------------------------------------------------------------
 
   const refreshAccountRows = () => {
     const compVal = companyField ? companyField.value : '';
@@ -1575,14 +1681,66 @@ window.openRecordForm = async (localId, isReadOnly = false) => {
     
     formContainer.innerHTML = formHTML;
 
+
     // Attach Print Button Listener
     const printBtn = document.getElementById('btn-print-record');
     if (printBtn) {
       printBtn.addEventListener('click', () => {
-        // We will replace this with the real print logic next!
-        alert(`Print logic for ${activeDoctype} will go here.`);
+        // 1. Check if we have a custom template for this DocType
+        const template = printTemplates[activeDoctype];
+        
+        if (!template) {
+          alert(`No custom print template found for ${activeDoctype} yet.`);
+          return;
+        }
+
+        // 2. Render the template using Nunjucks
+                // 2. Render the template using Nunjucks
+        try {
+          // --- FRA PPE MOCK: Replicate ERPNext Python functions ---
+          const frappeMock = {
+            utils: {
+              format_date: (dateStr, format) => {
+                if (!dateStr) return "";
+                const d = new Date(dateStr);
+                if (isNaN(d.getTime())) return dateStr;
+                const day = String(d.getDate()).padStart(2, '0');
+                const month = String(d.getMonth() + 1).padStart(2, '0');
+                const year = String(d.getFullYear()).slice(-2); // YY
+                return `${day}/${month}/${year}`;
+              },
+              fmt_money: (amount) => {
+                if (amount === undefined || amount === null || isNaN(amount)) return "0.00";
+                return Number(amount).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+              }
+            },
+            format_date: (dateStr) => {
+              if (!dateStr) return "";
+              const d = new Date(dateStr);
+              if (isNaN(d.getTime())) return dateStr;
+              const day = String(d.getDate()).padStart(2, '0');
+              const month = String(d.getMonth() + 1).padStart(2, '0');
+              const year = String(d.getFullYear()).slice(-2);
+              return `${day}/${month}/${year}`;
+            }
+          };
+
+          // Nunjucks expects the data to be wrapped in { doc: ... } and { frappe: ... }
+          const templateData = { doc: existingData, frappe: frappeMock };
+          
+          const renderedHTML = nunjucks.renderString(template, templateData);
+
+          
+          // 3. Trigger the hidden iframe print function
+          printHTML(renderedHTML);
+          
+        } catch (error) {
+          console.error("Rendering Error:", error);
+          alert(`Failed to render print template. Error: ${error.message}`);
+        }
       });
     }
+
     
     // Attach tab switching logic
     if (config.tabs) {
@@ -2080,9 +2238,23 @@ async function applyItemSelection(rowId, parentDoctype, isStale, isFormLoading =
   }
 
   // --- Price list / rate lookup ---
-  const priceListEl = document.getElementById('field-selling_price_list')
-                   || document.getElementById('field_buying_price_list')
-                   || document.getElementById('field-price_list');
+  // const priceListEl = document.getElementById('field-selling_price_list')
+  //                  || document.getElementById('field_buying_price_list')
+  //                  || document.getElementById('field-price_list');
+
+  // --- Price list / rate lookup ---
+  let priceListEl = null;
+  
+  // Explicitly check the doctype to avoid grabbing the wrong hidden field
+  if (['Purchase Order', 'Purchase Receipt', 'Purchase Invoice'].includes(parentDoctype)) {
+    priceListEl = document.getElementById('field-buying_price_list') || document.getElementById('field-price_list');
+  } else if (['Quotation', 'Sales Order', 'Sales Invoice', 'Delivery Note'].includes(parentDoctype)) {
+    priceListEl = document.getElementById('field-selling_price_list') || document.getElementById('field-price_list');
+  } else {
+    priceListEl = document.getElementById('field-selling_price_list')
+               || document.getElementById('field-buying_price_list')
+               || document.getElementById('field-price_list');
+  }
 
   if (priceListEl && priceListEl.value) {
     const res = await window.api.getItemRate(selectedItem, priceListEl.value);
@@ -2141,6 +2313,76 @@ function calculateTotal(tableFieldName) {
   });
 
   totalDisplay.textContent = total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+
+// --- NEW: Print Preview & Print Function ---
+function printHTML(htmlContent) {
+  // 1. Create the full-screen overlay
+  const overlay = document.createElement('div');
+  overlay.style.cssText = 'position:fixed; top:0; left:0; width:100%; height:100%; background:#e5e7eb; z-index:99999; display:flex; flex-direction:column;';
+
+  // 2. Create the top toolbar
+  const toolbar = document.createElement('div');
+  toolbar.style.cssText = 'padding: 15px 20px; background: #ffffff; border-bottom: 1px solid #d1d5db; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 1px 3px rgba(0,0,0,0.1);';
+
+  const title = document.createElement('h3');
+  title.textContent = 'Print Preview';
+  title.style.cssText = 'margin: 0; font-size: 18px; color: #1c2126;';
+
+  const btnGroup = document.createElement('div');
+  btnGroup.style.cssText = 'display: flex; gap: 10px;';
+
+  // 3. Create Cancel Button
+  const closeBtn = document.createElement('button');
+  closeBtn.textContent = 'Cancel';
+  closeBtn.style.cssText = 'padding: 8px 16px; background: #ffffff; border: 1px solid #d1d5db; border-radius: 4px; cursor: pointer; font-weight: 600; color: #374151;';
+  closeBtn.onclick = () => overlay.remove();
+
+  // 4. Create Print Button
+  const printBtn = document.createElement('button');
+  printBtn.innerHTML = '<i class="fas fa-print"></i> Print';
+  printBtn.style.cssText = 'padding: 8px 16px; background: #3b82f6; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 8px;';
+
+  // 5. Create the Iframe for the preview
+  const iframe = document.createElement('iframe');
+  iframe.style.cssText = 'flex: 1; border: none; background: #ffffff; margin: 30px auto; width: 100%; max-width: 900px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); border-radius: 4px;';
+
+  // 6. Assemble the pieces
+  btnGroup.appendChild(closeBtn);
+  btnGroup.appendChild(printBtn);
+  toolbar.appendChild(title);
+  toolbar.appendChild(btnGroup);
+  overlay.appendChild(toolbar);
+  overlay.appendChild(iframe);
+
+  // 7. CRITICAL FIX: Append to the document FIRST, so the iframe is active
+  document.body.appendChild(overlay);
+
+  // 8. NOW we can safely write the HTML into the iframe
+  const doc = iframe.contentWindow.document;
+  doc.open();
+  doc.write(`
+    <html>
+      <head>
+        <title>Print Preview</title>
+        <style>
+          @page { margin: 15mm; }
+          body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; padding: 20px; margin: 0; }
+        </style>
+      </head>
+      <body>
+        ${htmlContent}
+      </body>
+    </html>
+  `);
+  doc.close();
+
+  // 9. Attach Print action to the button
+  printBtn.onclick = () => {
+    iframe.contentWindow.focus();
+    iframe.contentWindow.print();
+  };
 }
 
 init();

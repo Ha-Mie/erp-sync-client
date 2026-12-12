@@ -36,4 +36,5 @@ window.api = {
   getLinkOptions: (doctype, filters) => ipcRenderer.invoke('doctypes:link-options', { linkDoctype: doctype, filters }),
   getItemRate: (itemCode, priceList) => ipcRenderer.invoke('items:get-rate', { itemCode, priceList }),
   getTermsAndConditions: (templateName) => ipcRenderer.invoke('items:get-terms-and-conditions', templateName),
+  getCompanyCurrency: (company) => ipcRenderer.invoke('company:get-currency', company),
 };

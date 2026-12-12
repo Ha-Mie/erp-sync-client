@@ -375,6 +375,7 @@ export const formConfigs = {
             title: "Accounting Details",
             fields: [
               { name: "credit_to", label: "Credit To (Payable)", type: "Link", options: "Account", required: true, filters: { account_type: "Payable" }},
+              { name: "company", label: "Company", type: "Link", options: "Company", required: false }
             ]
           }
         ]

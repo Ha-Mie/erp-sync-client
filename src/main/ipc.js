@@ -159,7 +159,8 @@ ipcMain.handle('doctypes:link-options', async (_event, { linkDoctype, filters })
     if (filters) {
       if (filters.selling) results = results.filter(r => r.selling === 1);
       if (filters.buying) results = results.filter(r => r.buying === 1);
-      if (filters.currency) results = results.filter(r => r.currency === filters.currency);
+      // if (filters.currency) results = results.filter(r => r.currency === filters.currency);
+      if (linkDoctype === 'Price List' && filters.currency) results = results.filter(r => r.currency === filters.currency);
 
       // NEW: Filter batches by the selected item
       if (linkDoctype === 'Batch' && filters.item) {
@@ -189,7 +190,12 @@ ipcMain.handle('doctypes:link-options', async (_event, { linkDoctype, filters })
           results = results.filter(r => r.company === filters.company);
         }
 
-        // 3) When multi-currency is OFF, restrict to the company's default currency
+        // 3.5) Restrict by explicit currency if requested
+        if (filters.currency) {
+          results = results.filter(r => r.account_currency === filters.currency);
+        }
+
+        // 4) When multi-currency is OFF, restrict to the company's default currency
         if (!filters.multi_currency && filters.company) {
           const companyRow = db.prepare(
             `SELECT extra_data FROM link_cache WHERE doctype = 'Company' AND name = ?`
@@ -884,6 +890,29 @@ ipcMain.handle('items:get-terms-and-conditions', async (_event, templateName) =>
     return { success: false, text: "" };
   }
 });
+
+// ==========================================
+// COMPANY CURRENCY DEFAULT
+// ==========================================
+ipcMain.handle('company:get-currency', (_event, companyName) => {
+  try {
+    // 1. Look for 'extra_data' instead of 'extra'
+    const row = db.prepare(`SELECT extra_data FROM link_cache WHERE doctype = 'Company' AND name LIKE ?`).get(companyName.trim());
+    
+    console.log(`[DEBUG] Looking for Company: "${companyName.trim()}". Found:`, row);
+
+    if (row && row.extra_data) {
+      // 2. Parse 'extra_data'
+      const parsed = JSON.parse(row.extra_data);
+      // 3. Return 'default_currency' (since that's how it's saved in your sync functions)
+      return parsed.default_currency || parsed.currency || '';
+    }
+  } catch (e) {
+    console.error('Error fetching company currency:', e);
+  }
+  return '';
+});
+
 
 
 // Export it so main.js can use it
