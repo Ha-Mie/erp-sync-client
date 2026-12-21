@@ -62,6 +62,11 @@ db.exec(`
     value TEXT
   );
 
+  CREATE TABLE IF NOT EXISTS local_counters (
+    doctype TEXT PRIMARY KEY,
+    last_number INTEGER NOT NULL DEFAULT 0
+  );
+
   INSERT OR IGNORE INTO settings (key, value) VALUES ('auto_sync', 'false');
 
   INSERT OR IGNORE INTO settings (key, value) VALUES ('log_retention_days', '7');
@@ -108,6 +113,20 @@ try {
   if (!error.message.includes("duplicate column name")) {
     console.error("Database alter error:", error.message);
   }
+}
+
+try {
+  const defaultDoctypes = [
+    "Customer", "Supplier", "Item", "Quotation", "Sales Order", "Sales Invoice",
+    "Delivery Note", "Purchase Order", "Purchase Receipt", "Purchase Invoice",
+    "Payment Entry", "Journal Entry"
+  ];
+  const insertStmt = db.prepare(`INSERT OR IGNORE INTO cleanup_rules (doctype, days) VALUES (?, 14)`);
+  for (const dt of defaultDoctypes) {
+    insertStmt.run(dt);
+  }
+} catch (error) {
+  console.error("Cleanup default seed error:", error.message);
 }
 
 

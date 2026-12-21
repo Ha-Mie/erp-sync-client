@@ -78,7 +78,7 @@ document.getElementById('btn-login').addEventListener('click', async () => {
 
     overlay.style.display = 'none';
     showScreen('home');
-    loadDocTypes();
+    await loadDocTypes();
     await updateGreeting();
   } else {
     document.getElementById('login-error').textContent = res.message;
@@ -265,12 +265,101 @@ async function loadLinkManager() {
   });
 }
 
+
 // --- HOME (DocType Grid) ---
 async function loadDocTypes() {
   const grid = document.getElementById('doctype-grid');
   grid.innerHTML = '';
-  
-  Object.keys(appDocConfig).forEach(dt => {
+
+  let profile = { state: 'NO_PROFILE_ASSIGNED', allowed: [], userEmail: '' };
+  try {
+    profile = await window.api.getAllowedDoctypes();
+  } catch (e) {
+    console.error("Failed to load allowed doctypes:", e);
+  }
+
+  const { state, allowed, userEmail } = profile || {};
+  const allowedSet = new Set(Array.isArray(allowed) ? allowed : []);
+  const allDoctypes = Object.keys(appDocConfig);
+  const permittedDoctypes = allDoctypes.filter(dt => allowedSet.has(dt));
+
+  const recheckButtonHTML = `
+    <div style="margin-top: 18px;">
+      <button id="btn-recheck-profile" style="width: auto; padding: 8px 16px; background: #3b82f6;">
+        <i class="fas fa-sync-alt" style="margin-right: 6px;"></i> Re-check Profile
+      </button>
+    </div>
+  `;
+
+  const attachRecheck = () => {
+    const btn = document.getElementById('btn-recheck-profile');
+    if (!btn) return;
+    btn.addEventListener('click', async () => {
+      const original = btn.innerHTML;
+      btn.innerHTML = `<i class="fas fa-spinner fa-spin" style="margin-right: 6px;"></i> Checking...`;
+      btn.disabled = true;
+      try {
+        await window.api.resyncProfile();
+        await loadDocTypes();
+      } catch (e) {
+        console.error("Re-check failed:", e);
+        btn.innerHTML = original;
+        btn.disabled = false;
+      }
+    });
+  };
+
+  // State 1: Missing DocTypes or permission issue
+  if (state === 'MISSING_DOCTYPES') {
+    grid.innerHTML = `
+      <div style="grid-column: 1 / -1; padding: 35px 25px; text-align: center; color: #374151; background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px;">
+        <i class="fas fa-tools" style="font-size: 28px; color: #f59e0b; margin-bottom: 12px; display: block;"></i>
+        <strong style="display: block; font-size: 17px; margin-bottom: 8px;">Sync Profile DocTypes are missing</strong>
+        <p style="font-size: 14px; color: #6b7280; max-width: 640px; margin: 0 auto 14px auto; line-height: 1.6;">
+          Please create these two DocTypes in ERPNext:
+        </p>
+        <ol style="text-align: left; max-width: 560px; margin: 0 auto 14px auto; font-size: 14px; line-height: 1.8; color: #4b5563;">
+          <li><strong>Sync Profile Item</strong> (Child Table) with field <code>doctype_name</code> (Link → DocType)</li>
+          <li><strong>Sync User Profile</strong> with fields <code>user</code> (Link → User) and <code>allowed_doctypes</code> (Table → Sync Profile Item)</li>
+        </ol>
+        <p style="font-size: 13px; color: #6b7280; max-width: 600px; margin: 0 auto;">
+          Note: If these DocTypes already exist, ensure your API user has read permission on both of them. After making changes, click Re-check or log out and log back in.
+        </p>
+        ${recheckButtonHTML}
+      </div>
+    `;
+    attachRecheck();
+    return;
+  }
+
+  // State 2: No profile assigned or no valid app doctypes
+  if (state !== 'OK' || permittedDoctypes.length === 0) {
+    const userLine = userEmail
+      ? `Set <strong>User</strong> to <code>${userEmail}</code>`
+      : `Set <strong>User</strong> to your ERPNext login email`;
+
+    grid.innerHTML = `
+      <div style="grid-column: 1 / -1; padding: 35px 25px; text-align: center; color: #374151; background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px;">
+        <i class="fas fa-user-lock" style="font-size: 28px; color: #6366f1; margin-bottom: 12px; display: block;"></i>
+        <strong style="display: block; font-size: 17px; margin-bottom: 8px;">No documents assigned to your profile</strong>
+        <p style="font-size: 14px; color: #6b7280; max-width: 620px; margin: 0 auto 14px auto; line-height: 1.6;">
+          To get access, an administrator should create a profile in ERPNext:
+        </p>
+        <ol style="text-align: left; max-width: 520px; margin: 0 auto 14px auto; font-size: 14px; line-height: 1.8; color: #4b5563;">
+          <li>Open <strong>Sync User Profile</strong> → <strong>New</strong></li>
+          <li>${userLine}</li>
+          <li>Add the allowed DocTypes under <strong>Allowed Doctypes</strong></li>
+          <li>Save, then click Re-check below (or log out and log back in)</li>
+        </ol>
+        ${recheckButtonHTML}
+      </div>
+    `;
+    attachRecheck();
+    return;
+  }
+
+  // State 3: OK — render allowed cards
+  permittedDoctypes.forEach(dt => {
     const config = appDocConfig[dt];
     const card = document.createElement('div');
     card.className = 'doctype-card';
@@ -284,6 +373,27 @@ async function loadDocTypes() {
     grid.appendChild(card);
   });
 }
+
+
+// --- HOME (DocType Grid) ---
+// async function loadDocTypes() {
+//   const grid = document.getElementById('doctype-grid');
+//   grid.innerHTML = '';
+  
+//   Object.keys(appDocConfig).forEach(dt => {
+//     const config = appDocConfig[dt];
+//     const card = document.createElement('div');
+//     card.className = 'doctype-card';
+//     card.innerHTML = `
+//       <div class="doctype-icon" style="background: ${config.color}15; color: ${config.color};">
+//         <i class="fas ${config.icon}"></i>
+//       </div>
+//       <span>${config.label}</span>
+//     `;
+//     card.onclick = () => openDoctypeList(dt);
+//     grid.appendChild(card);
+//   });
+// }
 
 // --- LIST VIEW ---
 let selectedRecords = new Set();
@@ -1881,9 +1991,9 @@ function backToList() {
   openDoctypeList(activeDoctype);
 }
 
-document.getElementById('btn-back-home').addEventListener('click', () => {
+document.getElementById('btn-back-home').addEventListener('click', async () => {
   showScreen('home');
-  loadDocTypes(); 
+  await loadDocTypes();
 });
 
 document.getElementById('btn-back-list').addEventListener('click', () => {
@@ -1958,17 +2068,24 @@ document.getElementById('btn-profile-back').addEventListener('click', () => {
   showScreen('home');
 });
 
+
 // --- INIT ---
 async function init() {
   const isLoggedIn = await window.api.checkLogin();
   if (isLoggedIn) {
     showScreen('home');
-    loadDocTypes();
+    try {
+      await window.api.resyncProfile();
+    } catch (e) {
+      console.error("Profile resync on init failed:", e);
+    }
+    await loadDocTypes();
     await updateGreeting();
   } else {
     showScreen('login');
   }
 }
+
 
 // --- DROPDOWN MENU LOGIC ---
 const menuBtn = document.getElementById('btn-menu');

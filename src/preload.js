@@ -37,4 +37,6 @@ window.api = {
   getItemRate: (itemCode, priceList) => ipcRenderer.invoke('items:get-rate', { itemCode, priceList }),
   getTermsAndConditions: (templateName) => ipcRenderer.invoke('items:get-terms-and-conditions', templateName),
   getCompanyCurrency: (company) => ipcRenderer.invoke('company:get-currency', company),
+  getAllowedDoctypes: () => ipcRenderer.invoke('profile:get-allowed-doctypes'),
+  resyncProfile: () => ipcRenderer.invoke('profile:resync'),
 };

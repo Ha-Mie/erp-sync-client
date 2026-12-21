@@ -558,6 +558,104 @@ ipcMain.handle('links:sync-doctype', async (_event, linkDoctype) => {
   }
 });
 
+
+// ==========================================
+// 8b. SYNC USER PROFILE & ALLOWED DOCTYPES
+// ==========================================
+async function syncUserProfile(settings) {
+  if (!settings || !settings.url || !settings.api_key || !settings.api_secret) {
+    return;
+  }
+
+  const headers = { 'Authorization': `token ${settings.api_key}:${settings.api_secret}` };
+
+  try {
+    // 1. Get logged-in user email
+    const authRes = await fetch(`${settings.url}/api/method/frappe.auth.get_logged_user`, { headers });
+    if (!authRes.ok) return;
+    const authData = await authRes.json();
+    const userEmail = authData.message;
+    if (!userEmail) return;
+
+    db.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES ('app_profile_user', ?)`).run(userEmail);
+
+    // 2. Query Sync User Profile directly instead of /api/resource/DocType/...
+    const filterStr = encodeURIComponent(JSON.stringify([["user", "=", userEmail]]));
+    const listRes = await fetch(
+      `${settings.url}/api/resource/Sync%20User%20Profile?filters=${filterStr}&fields=["name"]&limit_page_length=1`,
+      { headers }
+    );
+
+    if (!listRes.ok) {
+      // 404 = DocTypes missing; 403 = API user lacks permission on Sync User Profile
+      db.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES ('app_profile_state', 'MISSING_DOCTYPES')`).run();
+      db.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES ('app_allowed_doctypes', '[]')`).run();
+      console.log(`[Profile] Sync User Profile query failed with HTTP ${listRes.status} (missing DocTypes or permission error).`);
+      return;
+    }
+
+    const listData = await listRes.json();
+
+    // 3. If no record matches this user -> State 2
+    if (!listData.data || listData.data.length === 0) {
+      db.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES ('app_profile_state', 'NO_PROFILE_ASSIGNED')`).run();
+      db.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES ('app_allowed_doctypes', '[]')`).run();
+      console.log(`[Profile] No Sync User Profile assigned for ${userEmail}.`);
+      return;
+    }
+
+    // 4. Fetch the profile record (includes child table allowed_doctypes)
+    const profileName = listData.data[0].name;
+    const docRes = await fetch(
+      `${settings.url}/api/resource/Sync%20User%20Profile/${encodeURIComponent(profileName)}`,
+      { headers }
+    );
+
+    if (!docRes.ok) {
+      db.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES ('app_profile_state', 'MISSING_DOCTYPES')`).run();
+      db.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES ('app_allowed_doctypes', '[]')`).run();
+      console.log(`[Profile] Failed to fetch profile "${profileName}" detail (HTTP ${docRes.status}).`);
+      return;
+    }
+
+    const docData = await docRes.json();
+    const rows = (docData.data && docData.data.allowed_doctypes) || [];
+    const allowed = [...new Set(rows.map(r => r.doctype_name).filter(Boolean))];
+
+    if (allowed.length === 0) {
+      db.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES ('app_profile_state', 'NO_PROFILE_ASSIGNED')`).run();
+      db.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES ('app_allowed_doctypes', '[]')`).run();
+      console.log(`[Profile] Profile "${profileName}" has no allowed doctypes.`);
+      return;
+    }
+
+    db.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES ('app_profile_state', 'OK')`).run();
+    db.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES ('app_allowed_doctypes', ?)`).run(JSON.stringify(allowed));
+    console.log(`[Profile] Allowed DocTypes for ${userEmail}:`, allowed);
+  } catch (e) {
+    console.error("Failed to sync user profile:", e);
+  }
+}
+
+function getProfilePayload() {
+  const stateRow = db.prepare(`SELECT value FROM settings WHERE key = 'app_profile_state'`).get();
+  const allowedRow = db.prepare(`SELECT value FROM settings WHERE key = 'app_allowed_doctypes'`).get();
+  const userRow = db.prepare(`SELECT value FROM settings WHERE key = 'app_profile_user'`).get();
+
+  // let state = stateRow ? stateRow.value : 'NO_PROFILE_ASSIGNED';
+  let state = stateRow ? stateRow.value : 'MISSING_DOCTYPES';
+  let allowed = [];
+  try {
+    allowed = allowedRow && allowedRow.value ? JSON.parse(allowedRow.value) : [];
+  } catch (e) {
+    allowed = [];
+  }
+  const userEmail = userRow ? userRow.value : '';
+
+  return { state, allowed, userEmail };
+}
+
+
 // Auto-download Masters
 // ipcMain.handle('links:sync-all', async () => {
 //   const config = db.prepare(`SELECT * FROM settings`).all();
@@ -664,6 +762,8 @@ async function performMasterSync() {
     }
   }
 
+  await syncUserProfile(settings);
+
   if (failedDocs.length > 0) return { success: true, message: `Synced ${successCount} lists. Failed: ${failedDocs.join(', ')}` };
   return { success: true, message: `Successfully synced ${successCount} master lists.` };
 }
@@ -693,8 +793,21 @@ ipcMain.handle('settings:reset-data', () => {
 });
 
 ipcMain.handle('settings:get-cleanup-rules', () => {
+  const defaultDoctypes = [
+    "Customer", "Supplier", "Item", "Quotation", "Sales Order", "Sales Invoice",
+    "Delivery Note", "Purchase Order", "Purchase Receipt", "Purchase Invoice",
+    "Payment Entry", "Journal Entry"
+  ];
+  const insertDefault = db.prepare(`INSERT OR IGNORE INTO cleanup_rules (doctype, days) VALUES (?, 14)`);
+  for (const dt of defaultDoctypes) {
+    insertDefault.run(dt);
+  }
   return db.prepare(`SELECT * FROM cleanup_rules`).all();
 });
+
+// ipcMain.handle('settings:get-cleanup-rules', () => {
+//   return db.prepare(`SELECT * FROM cleanup_rules`).all();
+// });
 
 ipcMain.handle('settings:save-cleanup-rule', (_event, { doctype, days }) => {
   if (days === null || days === 0) {
@@ -852,6 +965,20 @@ ipcMain.handle('settings:get-defaults', () => {
   });
   return defaults;
 });
+
+
+ipcMain.handle('profile:get-allowed-doctypes', () => {
+  return getProfilePayload();
+});
+
+ipcMain.handle('profile:resync', async () => {
+  const config = db.prepare(`SELECT * FROM settings`).all();
+  const settings = {};
+  config.forEach(item => settings[item.key] = item.value);
+  await syncUserProfile(settings);
+  return getProfilePayload();
+});
+
 
 // ================================
 // 13. LOOK UP ITEM PRICES

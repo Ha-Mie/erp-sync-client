@@ -44,8 +44,7 @@ export const formConfigs = {
           { name: "item_name", label: "Item Name", type: "Data", required: false },
           { name: "item_group", label: "Item Group", type: "Link", options: "Item Group", required: true },
           { name: "stock_uom", label: "Default UOM", type: "Link", options: "UOM", required: true },
-          { name: "custom_item_category", label: "Item Category", type: "Select", options: "Service Item\nMachine", required: false },
-           { name: "is_stock_item", label: "Maintain Stock", type: "Check", default: 0 }
+          { name: "is_stock_item", label: "Maintain Stock", type: "Check", default: 0 }
           
         ]
       },
@@ -454,7 +453,8 @@ export const formConfigs = {
             label: "Voucher Type", 
             type: "Select", 
             options: "Journal Entry\nInter Company Journal Entry\nBank Entry\nCash Entry\nCredit Card Entry\nDebit Note\nCredit Note\nContra Entry\nExcise Entry\nWrite Off Entry\nOpening Entry\nDepreciation Entry\nExchange Rate Revaluation\nExchange Gain Or Loss\nDeferred Revenue\nDeferred Expense", 
-            required: true 
+            required: true,
+            default: "Journal Entry"
           },
           { name: "posting_date", label: "Posting Date", type: "Date", default: "Today", required: true },
           { name: "company", label: "Company", type: "Link", options: "Company", required: true },
