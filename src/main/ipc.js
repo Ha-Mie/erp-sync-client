@@ -219,35 +219,112 @@ ipcMain.handle('doctypes:link-options', async (_event, { linkDoctype, filters })
   }
 });
 
+
+// ==========================================
+// OFFLINE ID HELPERS
+// ==========================================
+const OFFLINE_ID_PREFIXES = {
+  'Quotation': 'QN',
+  'Sales Order': 'SO',
+  'Sales Invoice': 'IN',
+  'Delivery Note': 'DN',
+  'Purchase Order': 'PO',
+  'Purchase Receipt': 'GRN',
+  'Purchase Invoice': 'PI',
+  'Payment Entry': 'PMT',
+  'Journal Entry': 'JNL'
+};
+
+async function checkExistingByOfflineId(settings, doctype, offlineId) {
+  if (!offlineId) return null;
+  try {
+    const filterStr = encodeURIComponent(JSON.stringify([["custom_offline_id", "=", offlineId]]));
+    const url = `${settings.url}/api/resource/${encodeURIComponent(doctype)}?filters=${filterStr}&fields=["name"]&limit_page_length=1`;
+    const res = await fetch(url, {
+      headers: { 'Authorization': `token ${settings.api_key}:${settings.api_secret}` }
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (data.data && data.data.length > 0) return data.data[0].name;
+    return null;
+  } catch (e) {
+    return null;
+  }
+}
+
+
 // ==========================================
 // 5. LOCAL RECORDS (DB)
 // ==========================================
 ipcMain.handle('records:create', (_event, { doctype, data }) => {
   const localId = crypto.randomUUID();
   const now = Date.now();
+  const prefix = OFFLINE_ID_PREFIXES[doctype];
 
   const insertRecord = db.prepare(`
     INSERT INTO records (local_id, doctype, data, is_ready_to_sync, created_at) 
     VALUES (?, ?, ?, 0, ?)
   `);
 
+  let offlineId = null;
+
   db.exec('BEGIN');
   try {
-    insertRecord.run(localId, doctype, JSON.stringify(data), now);
+    if (prefix) {
+      db.prepare(`INSERT OR IGNORE INTO local_counters (doctype, last_number) VALUES (?, 0)`).run(doctype);
+      db.prepare(`UPDATE local_counters SET last_number = last_number + 1 WHERE doctype = ?`).run(doctype);
+      const row = db.prepare(`SELECT last_number FROM local_counters WHERE doctype = ?`).get(doctype);
+      offlineId = `OFF-${prefix}-${String(row.last_number).padStart(4, '0')}`;
+    }
+
+    const dataToSave = { ...data };
+    if (offlineId) dataToSave.custom_offline_id = offlineId;
+
+    insertRecord.run(localId, doctype, JSON.stringify(dataToSave), now);
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');
     throw err;
   }
-  return { localId };
+  return { localId, offlineId };
 });
 
 ipcMain.handle('records:list', (_event, doctype) => {
   return db.prepare('SELECT * FROM records WHERE doctype = ? ORDER BY created_at DESC').all(doctype);
 });
 
+// ipcMain.handle('records:update', (_event, { localId, doctype, data }) => {
+//   const payload = JSON.stringify(data);
+  
+//   db.exec('BEGIN');
+//   try {
+//     db.prepare(`UPDATE records SET data = ? WHERE local_id = ?`).run(payload, localId);
+//     const outboxItem = db.prepare(`SELECT * FROM sync_outbox WHERE local_id = ?`).get(localId);
+//     if (outboxItem) {
+//       db.prepare(`UPDATE sync_outbox SET payload = ? WHERE local_id = ?`).run(payload, localId);
+//     }
+//     db.exec('COMMIT');
+//   } catch (err) {
+//     db.exec('ROLLBACK');
+//     throw err;
+//   }
+//   return { success: true };
+// });
+
 ipcMain.handle('records:update', (_event, { localId, doctype, data }) => {
-  const payload = JSON.stringify(data);
+  // Preserve existing custom_offline_id if not in incoming data
+  const existing = db.prepare(`SELECT data FROM records WHERE local_id = ?`).get(localId);
+  const dataToSave = { ...data };
+  if (existing && existing.data) {
+    try {
+      const oldData = JSON.parse(existing.data);
+      if (oldData.custom_offline_id && !dataToSave.custom_offline_id) {
+        dataToSave.custom_offline_id = oldData.custom_offline_id;
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  const payload = JSON.stringify(dataToSave);
   
   db.exec('BEGIN');
   try {
@@ -326,7 +403,27 @@ ipcMain.handle('records:sync', async (_event, payload) => {
   let successCount = 0;
 
   for (const item of pending) {
+    let payloadObj = {};
+    try { payloadObj = JSON.parse(item.payload); } catch (e) {}
+    const offlineId = payloadObj.custom_offline_id;
+
     try {
+      if (offlineId) {
+        const existingName = await checkExistingByOfflineId(settings, item.doctype, offlineId);
+        if (existingName) {
+          db.exec('BEGIN');
+          db.prepare(`UPDATE sync_outbox SET status = 'COMPLETED' WHERE id = ?`).run(item.id);
+          db.prepare(`UPDATE records SET server_name = ? WHERE local_id = ?`).run(existingName, item.local_id);
+          db.prepare(`INSERT INTO error_logs (message, stack, created_at) VALUES (?, 'Success', ?)`).run(
+            `Recovered existing ${item.doctype}: ${existingName} (matched offline ID ${offlineId})`,
+            Date.now()
+          );
+          db.exec('COMMIT');
+          successCount++;
+          continue;
+        }
+      }
+
       const response = await fetch(`${settings.url}/api/resource/${item.doctype}`, {
         method: 'POST',
         headers: {
@@ -368,11 +465,29 @@ ipcMain.handle('records:sync', async (_event, payload) => {
         }
       } catch (e) {}
 
+      // Duplicate recovery
+      if (offlineId && /duplicate|unique|already exists/i.test(errorMsg)) {
+        const existingName = await checkExistingByOfflineId(settings, item.doctype, offlineId);
+        if (existingName) {
+          db.exec('BEGIN');
+          db.prepare(`UPDATE sync_outbox SET status = 'COMPLETED' WHERE id = ?`).run(item.id);
+          db.prepare(`UPDATE records SET server_name = ? WHERE local_id = ?`).run(existingName, item.local_id);
+          db.prepare(`INSERT INTO error_logs (message, stack, created_at) VALUES (?, 'Success', ?)`).run(
+            `Recovered existing ${item.doctype}: ${existingName} (matched offline ID ${offlineId})`,
+            Date.now()
+          );
+          db.exec('COMMIT');
+          successCount++;
+          continue;
+        }
+      }
+
       db.prepare(`INSERT INTO error_logs (message, stack, created_at) VALUES (?, ?, ?)`).run(
         `Sync failed on ${item.doctype}`, errorMsg, Date.now()
       );
       return { success: false, message: `Sync failed on ${item.doctype}: ${errorMsg}` };
     }
+
   }
   return { success: true, message: `Successfully synced ${successCount} record(s) to ERPNext.` };
 });
@@ -410,7 +525,25 @@ async function syncAllPending() {
   if (pending.length === 0) return;
 
   for (const item of pending) {
+    let payloadObj = {};
+    try { payloadObj = JSON.parse(item.payload); } catch (e) {}
+    const offlineId = payloadObj.custom_offline_id;
+
     try {
+      if (offlineId) {
+        const existingName = await checkExistingByOfflineId(settings, item.doctype, offlineId);
+        if (existingName) {
+          db.prepare(`UPDATE sync_outbox SET status = 'COMPLETED' WHERE id = ?`).run(item.id);
+          db.prepare(`UPDATE records SET server_name = ? WHERE local_id = ?`).run(existingName, item.local_id);
+          db.prepare(`INSERT INTO error_logs (message, stack, created_at) VALUES (?, 'Success', ?)`).run(
+            `Recovered existing ${item.doctype}: ${existingName} (matched offline ID ${offlineId})`,
+            Date.now()
+          );
+          console.log(`Auto-sync RECOVERED ${item.doctype} -> ${existingName}`);
+          continue;
+        }
+      }
+
       const response = await fetch(`${settings.url}/api/resource/${item.doctype}`, {
         method: 'POST',
         headers: {
@@ -425,8 +558,6 @@ async function syncAllPending() {
         db.prepare(`UPDATE sync_outbox SET status = 'COMPLETED' WHERE id = ?`).run(item.id);
         db.prepare(`UPDATE records SET server_name = ? WHERE local_id = ?`).run(resData.data.name, item.local_id);
         console.log(`Auto-sync: Successfully synced ${item.doctype} -> ${resData.data.name}`);
-
-        // ADD THIS BLOCK HERE:
         db.prepare(`INSERT INTO error_logs (message, stack, created_at) VALUES (?, 'Success', ?)`).run(
           `Successfully synced ${item.doctype}: ${resData.data.name}`,
           Date.now()
@@ -434,6 +565,7 @@ async function syncAllPending() {
       } else {
         const errorText = await response.text(); 
         console.error(`Auto-sync FAILED for ${item.doctype}:`, errorText);
+        
         let cleanError = errorText;
         try {
           const parsed = JSON.parse(errorText);
@@ -444,6 +576,20 @@ async function syncAllPending() {
             cleanError = parsed.exception;
           }
         } catch (e) {}
+
+        if (offlineId && /duplicate|unique|already exists/i.test(cleanError)) {
+          const existingName = await checkExistingByOfflineId(settings, item.doctype, offlineId);
+          if (existingName) {
+            db.prepare(`UPDATE sync_outbox SET status = 'COMPLETED' WHERE id = ?`).run(item.id);
+            db.prepare(`UPDATE records SET server_name = ? WHERE local_id = ?`).run(existingName, item.local_id);
+            db.prepare(`INSERT INTO error_logs (message, stack, created_at) VALUES (?, 'Success', ?)`).run(
+              `Recovered existing ${item.doctype}: ${existingName} (matched offline ID ${offlineId})`,
+              Date.now()
+            );
+            console.log(`Auto-sync RECOVERED ${item.doctype} -> ${existingName}`);
+            continue;
+          }
+        }
 
         db.prepare(`INSERT INTO error_logs (message, stack, created_at) VALUES (?, ?, ?)`).run(
           `Auto-sync rejected by ERPNext for ${item.doctype}`, cleanError, Date.now()

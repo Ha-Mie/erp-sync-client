@@ -449,7 +449,7 @@ function renderList(records, listContainer) {
     const isSynced = !!r.server_name;
     const isReady = r.is_ready_to_sync === 1;
     
-    let title = r.server_name || data.customer_name || data.item_name || data.item_code || data.title || data.name || data.subject || data.customer || r.local_id;
+    let title = r.server_name || data.custom_offline_id || data.customer_name || data.item_name || data.item_code || data.title || data.name || data.subject || data.customer || r.local_id;
     let subtitle = data.customer_type || data.item_group || data.customer || data.email_id || '';
     
     let statusBadge = '';
@@ -1836,7 +1836,18 @@ window.openRecordForm = async (localId, isReadOnly = false) => {
           };
 
           // Nunjucks expects the data to be wrapped in { doc: ... } and { frappe: ... }
-          const templateData = { doc: existingData, frappe: frappeMock };
+          // const templateData = { doc: existingData, frappe: frappeMock };
+          const printDoc = { ...existingData };
+          if (isSynced && record.server_name) {
+            printDoc.name = record.server_name;
+            delete printDoc.custom_offline_id;
+          } else {
+            printDoc.name = existingData.custom_offline_id || record.local_id;
+          }
+
+          // Nunjucks expects the data to be wrapped in { doc: ... } and { frappe: ... }
+          const templateData = { doc: printDoc, frappe: frappeMock };
+
           
           const renderedHTML = nunjucks.renderString(template, templateData);
 
