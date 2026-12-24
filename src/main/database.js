@@ -67,6 +67,13 @@ db.exec(`
     last_number INTEGER NOT NULL DEFAULT 0
   );
 
+  CREATE TABLE IF NOT EXISTS item_images (
+    item_code TEXT PRIMARY KEY,
+    local_file TEXT NOT NULL,
+    source_url TEXT,
+    fetched_at INTEGER
+  );
+
   INSERT OR IGNORE INTO settings (key, value) VALUES ('auto_sync', 'false');
 
   INSERT OR IGNORE INTO settings (key, value) VALUES ('log_retention_days', '7');

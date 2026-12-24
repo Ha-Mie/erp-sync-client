@@ -1,4 +1,6 @@
 import '@fortawesome/fontawesome-free/css/all.min.css';
+import TomSelect from 'tom-select';
+import 'tom-select/dist/css/tom-select.default.css';
 import nunjucks from 'nunjucks'; 
 import { formConfigs } from './formConfigs.js';
 import { printTemplates } from './printTemplates.js';
@@ -688,6 +690,83 @@ async function attachFormListeners(existingData = {}) {
           optsHTML += `<option value="${opt.value}" ${opt.value === currentVal ? 'selected' : ''}>${opt.label}</option>`;
         });
         selectEl.innerHTML = optsHTML;
+
+        // Initialize Tom Select for Customer and Supplier fields
+        if (field.options === 'Customer' || field.options === 'Supplier') {
+          initTomSelect(fieldName);
+        }
+      }
+    }
+  }
+
+  // Below is for the quotation 
+  // --- Auto-set Valid Till from Payment Terms Template ---
+  const pttField = document.getElementById('field-payment_terms_template');
+  const validTillField = document.getElementById('field-valid_till');
+  const transactionDateField = document.getElementById('field-transaction_date');
+
+  if (pttField && validTillField && transactionDateField) {
+    const computeValidTill = async () => {
+      const tpl = pttField.value;
+      const txDateStr = transactionDateField.value;
+      if (!tpl || !txDateStr) return;
+
+      const res = await window.api.getPaymentTermsCreditDays(tpl);
+      const days = res && res.success ? (res.credit_days || 0) : 0;
+
+      const base = new Date(txDateStr + 'T00:00:00');
+      if (isNaN(base.getTime())) return;
+
+      base.setDate(base.getDate() + (days || 0));
+      const yyyy = base.getFullYear();
+      const mm = String(base.getMonth() + 1).padStart(2, '0');
+      const dd = String(base.getDate()).padStart(2, '0');
+      validTillField.value = `${yyyy}-${mm}-${dd}`;
+    };
+
+    pttField.addEventListener('change', computeValidTill);
+
+    // On load, if template exists and valid_till is empty or still today's date, recompute
+    if (pttField.value) {
+      const today = new Date();
+      const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+      if (!validTillField.value || validTillField.value === todayStr) {
+        computeValidTill();
+      }
+    }
+  }
+
+  // --- Auto-set Due Date from Payment Terms Template (Sales Invoice) ---
+  const siPttField = document.getElementById('field-payment_terms_template');
+  const siDueDateField = document.getElementById('field-due_date');
+  const siPostingDateField = document.getElementById('field-posting_date');
+
+  if (activeDoctype === 'Sales Invoice' && siPttField && siDueDateField && siPostingDateField) {
+    const computeDueDate = async () => {
+      const tpl = siPttField.value;
+      const postingDateStr = siPostingDateField.value;
+      if (!tpl || !postingDateStr) return;
+
+      const res = await window.api.getPaymentTermsCreditDays(tpl);
+      const days = res && res.success ? (res.credit_days || 0) : 0;
+
+      const base = new Date(postingDateStr + 'T00:00:00');
+      if (isNaN(base.getTime())) return;
+
+      base.setDate(base.getDate() + (days || 0));
+      const yyyy = base.getFullYear();
+      const mm = String(base.getMonth() + 1).padStart(2, '0');
+      const dd = String(base.getDate()).padStart(2, '0');
+      siDueDateField.value = `${yyyy}-${mm}-${dd}`;
+    };
+
+    siPttField.addEventListener('change', computeDueDate);
+
+    // On load, if template exists and due_date is empty or same as posting_date (default), recompute
+    if (siPttField.value) {
+      const currentDue = siDueDateField.value;
+      if (!currentDue || currentDue === siPostingDateField.value) {
+        computeDueDate();
       }
     }
   }
@@ -902,7 +981,25 @@ async function attachFormListeners(existingData = {}) {
           optsHTML += `<option value="${opt.value}" ${opt.value === currentVal ? 'selected' : ''}>${opt.label}</option>`;
         });
         select.innerHTML = optsHTML;
+
+        if (select.tomselect) {
+          select.tomselect.sync();
+        } else {
+          new TomSelect(select, {
+            searchField: ['value', 'label'],
+            maxOptions: null,
+            placeholder: 'Search account...',
+          });
+        }
       });
+
+      // window.api.getLinkOptions('Account', { company: compVal, multi_currency: isMulti }).then(options => {
+      //   let optsHTML = `<option value="">Select...</option>`;
+      //   options.forEach(opt => {
+      //     optsHTML += `<option value="${opt.value}" ${opt.value === currentVal ? 'selected' : ''}>${opt.label}</option>`;
+      //   });
+      //   select.innerHTML = optsHTML;
+      // });
     });
   };
 
@@ -1056,7 +1153,23 @@ async function attachFormListeners(existingData = {}) {
               let optsHTML = `<option value="">Select...</option>`;
               options.forEach(opt => { optsHTML += `<option value="${opt.value}">${opt.label}</option>`; });
               childSelect.innerHTML = optsHTML;
+
+              if (childField.options === 'Item' && !childSelect.tomselect) {
+                new TomSelect(childSelect, {
+                  searchField: ['value', 'label'],
+                  maxOptions: null,
+                  placeholder: 'Search item...',
+                });
+              }
+
+              
             });
+
+            // window.api.getLinkOptions(childField.options, parentFilters).then(options => {
+            //   let optsHTML = `<option value="">Select...</option>`;
+            //   options.forEach(opt => { optsHTML += `<option value="${opt.value}">${opt.label}</option>`; });
+            //   childSelect.innerHTML = optsHTML;
+            // });
           }
         }
       }
@@ -1795,7 +1908,7 @@ window.openRecordForm = async (localId, isReadOnly = false) => {
     // Attach Print Button Listener
     const printBtn = document.getElementById('btn-print-record');
     if (printBtn) {
-      printBtn.addEventListener('click', () => {
+      printBtn.addEventListener('click', async () => {
         // 1. Check if we have a custom template for this DocType
         const template = printTemplates[activeDoctype];
         
@@ -1804,8 +1917,8 @@ window.openRecordForm = async (localId, isReadOnly = false) => {
           return;
         }
 
+    
         // 2. Render the template using Nunjucks
-                // 2. Render the template using Nunjucks
         try {
           // --- FRA PPE MOCK: Replicate ERPNext Python functions ---
           const frappeMock = {
@@ -1814,24 +1927,60 @@ window.openRecordForm = async (localId, isReadOnly = false) => {
                 if (!dateStr) return "";
                 const d = new Date(dateStr);
                 if (isNaN(d.getTime())) return dateStr;
+                if (format === 'dd/mm/yy') {
+                  const day = String(d.getDate()).padStart(2, '0');
+                  const month = String(d.getMonth() + 1).padStart(2, '0');
+                  const year = String(d.getFullYear()).slice(-2);
+                  return `${day}/${month}/${year}`;
+                }
+                const monthNames = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+                return `${monthNames[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
+              },
+              formatdate: (dateStr, format) => {
+                if (!dateStr) return "";
+                const d = new Date(dateStr);
+                if (isNaN(d.getTime())) return dateStr;
                 const day = String(d.getDate()).padStart(2, '0');
                 const month = String(d.getMonth() + 1).padStart(2, '0');
-                const year = String(d.getFullYear()).slice(-2); // YY
-                return `${day}/${month}/${year}`;
+                return `${day}-${month}-${d.getFullYear()}`;
               },
               fmt_money: (amount) => {
                 if (amount === undefined || amount === null || isNaN(amount)) return "0.00";
                 return Number(amount).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-              }
+              },
+              money_in_words: (amount, currency) => {
+                const n = Math.floor(Number(amount) || 0);
+                const cents = Math.round((Number(amount) - n) * 100);
+                const ones = ['','one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen'];
+                const tens = ['','','twenty','thirty','forty','fifty','sixty','seventy','eighty','ninety'];
+                function chunk(x) {
+                  if (x === 0) return '';
+                  if (x < 20) return ones[x];
+                  if (x < 100) return tens[Math.floor(x/10)] + (x%10 ? ' ' + ones[x%10] : '');
+                  if (x < 1000) return ones[Math.floor(x/100)] + ' hundred' + (x%100 ? ' ' + chunk(x%100) : '');
+                  if (x < 1e6) return chunk(Math.floor(x/1000)) + ' thousand' + (x%1000 ? ' ' + chunk(x%1000) : '');
+                  if (x < 1e9) return chunk(Math.floor(x/1e6)) + ' million' + (x%1e6 ? ' ' + chunk(x%1e6) : '');
+                  return chunk(Math.floor(x/1e9)) + ' billion' + (x%1e9 ? ' ' + chunk(x%1e9) : '');
+                }
+                let words = chunk(n).trim() || 'zero';
+                words = words.charAt(0).toUpperCase() + words.slice(1);
+                const curWord = (currency || '').toUpperCase() === 'USD' ? 'dollars' : 'shillings';
+                return `${words} ${curWord}${cents ? ` and ${chunk(cents)} cents` : ''} only`;
+              },
+              get_url: () => '',
             },
-            format_date: (dateStr) => {
+            format_date: (dateStr, format) => {
               if (!dateStr) return "";
               const d = new Date(dateStr);
               if (isNaN(d.getTime())) return dateStr;
-              const day = String(d.getDate()).padStart(2, '0');
-              const month = String(d.getMonth() + 1).padStart(2, '0');
-              const year = String(d.getFullYear()).slice(-2);
-              return `${day}/${month}/${year}`;
+              if (format === 'dd/mm/yy') {
+                const day = String(d.getDate()).padStart(2, '0');
+                const month = String(d.getMonth() + 1).padStart(2, '0');
+                const year = String(d.getFullYear()).slice(-2);
+                return `${day}/${month}/${year}`;
+              }
+              const monthNames = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+              return `${monthNames[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
             }
           };
 
@@ -1845,6 +1994,75 @@ window.openRecordForm = async (localId, isReadOnly = false) => {
             printDoc.name = existingData.custom_offline_id || record.local_id;
           }
 
+          // Hydrate logo as base64 (works offline & packaged)
+          try {
+            const logo = await window.api.getAssetBase64('Future.jpg');
+            if (logo && logo.success) {
+              printDoc.logo_data_url = `data:${logo.mime};base64,${logo.data}`;
+            }
+          } catch (e) { /* ignore */ }
+
+          // Hydrate extra Sales Invoice assets as base64
+          if (activeDoctype === 'Sales Invoice' || activeDoctype === 'Delivery Note') {
+            try {
+              const wht = await window.api.getAssetBase64('futureMedical_withholdingTax.jpg');
+              if (wht && wht.success) printDoc.wht_image_data_url = `data:${wht.mime};base64,${wht.data}`;
+            } catch (e) {}
+            try {
+              const stamp = await window.api.getAssetBase64('FutureMedicalFinanceDept.png');
+              if (stamp && stamp.success) printDoc.stamp_image_data_url = `data:${stamp.mime};base64,${stamp.data}`;
+            } catch (e) {}
+            try {
+              const paid = await window.api.getAssetBase64('futureMedical_Paid.jpg');
+              if (paid && paid.success) printDoc.paid_image_data_url = `data:${paid.mime};base64,${paid.data}`;
+            } catch (e) {}
+          }
+
+
+          // Hydrate images + description + uom + item_name for line items (offline)
+          if (Array.isArray(printDoc.items)) {
+            let itemMaster = [];
+            try { itemMaster = await window.api.getLinkOptions('Item', {}); } catch (e) {}
+
+            for (const it of printDoc.items) {
+              if (!it || !it.item_code) continue;
+
+              // Image from local cache
+              try {
+                const r = await window.api.getItemImageBase64(it.item_code);
+                if (r && r.success) {
+                  it.image_data_url = `data:${r.mime};base64,${r.data}`;
+                }
+              } catch (e) { /* ignore */ }
+
+              // Pull description, uom, item_name from Item master cache if missing
+              const master = itemMaster.find(m => m.value === it.item_code);
+              if (master) {
+                if (!it.description) it.description = master.description || '';
+                if (!it.uom) it.uom = master.stock_uom || '';
+                if (!it.item_name) it.item_name = master.item_name || '';
+              }
+            }
+          }
+
+          // Compute grand total from item amounts (templates use doc._computed_total)
+          if (!printDoc.total && Array.isArray(printDoc.items)) {
+            printDoc._computed_total = printDoc.items.reduce((sum, it) => sum + (Number(it.amount) || 0), 0);
+          } else {
+            printDoc._computed_total = printDoc.total;
+          }
+
+          // Hydrate current user's display name for "Requested By" on Purchase Order
+          // Hydrate current user's display name for Requested By / Received By on the GRN / PR
+          if (activeDoctype === 'Purchase Order' || activeDoctype === 'Purchase Receipt') {
+            try {
+              const u = await window.api.getUserInfo();
+              if (u) {
+                printDoc._current_user_name = u.full_name || u.email || '';
+              }
+            } catch (e) { /* ignore */ }
+          }
+
           // Nunjucks expects the data to be wrapped in { doc: ... } and { frappe: ... }
           const templateData = { doc: printDoc, frappe: frappeMock };
 
@@ -1853,7 +2071,13 @@ window.openRecordForm = async (localId, isReadOnly = false) => {
 
           
           // 3. Trigger the hidden iframe print function
-          printHTML(renderedHTML);
+          // printHTML(renderedHTML);
+          // Determine the record ID to use as filename
+          const recordId = (isSynced && record.server_name)
+            ? record.server_name
+            : (existingData.custom_offline_id || record.local_id);
+
+          printHTML(renderedHTML, recordId);
           
         } catch (error) {
           console.error("Rendering Error:", error);
@@ -2384,7 +2608,7 @@ async function applyItemSelection(rowId, parentDoctype, isStale, isFormLoading =
                || document.getElementById('field-price_list');
   }
 
-  if (priceListEl && priceListEl.value) {
+  if (!isFormLoading && priceListEl && priceListEl.value) {
     const res = await window.api.getItemRate(selectedItem, priceListEl.value);
     if (isStale()) return;
 
@@ -2445,7 +2669,7 @@ function calculateTotal(tableFieldName) {
 
 
 // --- NEW: Print Preview & Print Function ---
-function printHTML(htmlContent) {
+function printHTML(htmlContent, filename = 'Print Preview') {
   // 1. Create the full-screen overlay
   const overlay = document.createElement('div');
   overlay.style.cssText = 'position:fixed; top:0; left:0; width:100%; height:100%; background:#e5e7eb; z-index:99999; display:flex; flex-direction:column;';
@@ -2493,10 +2717,15 @@ function printHTML(htmlContent) {
   doc.write(`
     <html>
       <head>
-        <title>Print Preview</title>
+        <title>${filename}</title>
         <style>
           @page { margin: 15mm; }
           body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; padding: 20px; margin: 0; }
+          * {
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+            color-adjust: exact !important;
+          }
         </style>
       </head>
       <body>
@@ -2511,6 +2740,22 @@ function printHTML(htmlContent) {
     iframe.contentWindow.focus();
     iframe.contentWindow.print();
   };
+}
+
+// --- NEW: Initialize Tom Select on a Link field ---
+function initTomSelect(fieldName) {
+  const selectEl = document.getElementById(`field-${fieldName}`);
+  if (!selectEl) return;
+  
+  // Don't initialize twice
+  if (selectEl.tomselect) return;
+  
+  new TomSelect(selectEl, {
+    searchField: ['value', 'label'],
+    maxOptions: null,
+    placeholder: 'Search...',
+    allowEmptyOption: true,
+  });
 }
 
 init();

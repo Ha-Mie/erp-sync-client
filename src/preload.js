@@ -39,4 +39,8 @@ window.api = {
   getCompanyCurrency: (company) => ipcRenderer.invoke('company:get-currency', company),
   getAllowedDoctypes: () => ipcRenderer.invoke('profile:get-allowed-doctypes'),
   resyncProfile: () => ipcRenderer.invoke('profile:resync'),
+  getItemImageBase64: (itemCode) => ipcRenderer.invoke('item:get-image-base64', itemCode),
+  hasItemImage: (itemCode) => ipcRenderer.invoke('item:has-image', itemCode),
+  getAssetBase64: (filename) => ipcRenderer.invoke('app:get-asset-base64', filename),
+  getPaymentTermsCreditDays: (templateName) => ipcRenderer.invoke('payment-terms:get-credit-days', templateName),
 };

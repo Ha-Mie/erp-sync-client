@@ -1,6 +1,9 @@
 const { ipcMain } = require('electron');
 const crypto = require('crypto');
 const db = require('./database');
+const fs = require('fs');
+const path = require('path');
+
 
 // ==========================================
 // 1. AUTHENTICATION
@@ -235,6 +238,83 @@ const OFFLINE_ID_PREFIXES = {
   'Journal Entry': 'JNL'
 };
 
+function getDeviceCode() {
+  const row = db.prepare(`SELECT value FROM settings WHERE key = 'device_code'`).get();
+  if (row && row.value) return row.value;
+
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  for (let i = 0; i < 3; i++) {
+    code += chars[Math.floor(Math.random() * chars.length)];
+  }
+  db.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES ('device_code', ?)`).run(code);
+  return code;
+}
+
+
+// ==========================================
+// ITEM IMAGE HELPERS
+// ==========================================
+function itemImageDir() {
+  const { app } = require('electron');
+  const dir = path.join(app.getPath('userData'), 'item-images');
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function sanitizeFilename(name) {
+  return String(name).replace(/[^A-Za-z0-9._-]/g, '_');
+}
+
+async function downloadItemImage(settings, itemCode, imageField) {
+  if (!imageField) return false;
+  const row = db.prepare(`SELECT local_file, source_url FROM item_images WHERE item_code = ?`).get(itemCode);
+  const dir = itemImageDir();
+  const ext = path.extname(imageField) || '.jpg';
+  const localName = sanitizeFilename(itemCode) + ext;
+  const localPath = path.join(dir, localName);
+
+  // Skip if unchanged and file exists
+  if (row && row.source_url === imageField && fs.existsSync(localPath)) return true;
+
+  const url = /^https?:\/\//i.test(imageField) ? imageField : `${settings.url}${imageField}`;
+  try {
+    const res = await fetch(url, {
+      headers: { 'Authorization': `token ${settings.api_key}:${settings.api_secret}` }
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > 2 * 1024 * 1024) throw new Error('Image larger than 2MB');
+    fs.writeFileSync(localPath, buf);
+    db.prepare(`INSERT OR REPLACE INTO item_images (item_code, local_file, source_url, fetched_at) VALUES (?, ?, ?, ?)`)
+      .run(itemCode, localName, imageField, Date.now());
+    return true;
+  } catch (err) {
+    console.error(`[Image] ${itemCode}: ${err.message}`);
+    db.prepare(`INSERT INTO error_logs (message, stack, created_at) VALUES (?, ?, ?)`)
+      .run(`Item image download failed: ${itemCode}`, err.message, Date.now());
+    return false;
+  }
+}
+
+async function downloadItemImages(settings, items) {
+  const CONCURRENCY = 5;
+  const queue = items.filter(i => i && i.image);
+  if (queue.length === 0) return;
+  let idx = 0, done = 0, failed = 0;
+  console.log(`[Images] Starting download for ${queue.length} items`);
+  async function worker() {
+    while (idx < queue.length) {
+      const item = queue[idx++];
+      const ok = await downloadItemImage(settings, item.name, item.image);
+      ok ? done++ : failed++;
+    }
+  }
+  await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+  console.log(`[Images] Done. Success: ${done}, Failed: ${failed}`);
+}
+
+
 async function checkExistingByOfflineId(settings, doctype, offlineId) {
   if (!offlineId) return null;
   try {
@@ -274,7 +354,9 @@ ipcMain.handle('records:create', (_event, { doctype, data }) => {
       db.prepare(`INSERT OR IGNORE INTO local_counters (doctype, last_number) VALUES (?, 0)`).run(doctype);
       db.prepare(`UPDATE local_counters SET last_number = last_number + 1 WHERE doctype = ?`).run(doctype);
       const row = db.prepare(`SELECT last_number FROM local_counters WHERE doctype = ?`).get(doctype);
-      offlineId = `OFF-${prefix}-${String(row.last_number).padStart(4, '0')}`;
+      // offlineId = `OFF-${prefix}-${String(row.last_number).padStart(4, '0')}`;
+      const deviceCode = getDeviceCode();
+      offlineId = `${prefix}-${deviceCode}-${String(row.last_number).padStart(3, '0')}`;  
     }
 
     const dataToSave = { ...data };
@@ -632,6 +714,7 @@ ipcMain.handle('links:sync-doctype', async (_event, linkDoctype) => {
     if (linkDoctype === 'Account')  fieldsQuery = '["name", "company", "account_currency", "is_group", "account_type"]';
     if (linkDoctype === 'Price List') fieldsQuery = '["name", "currency", "selling", "buying"]';
     if (linkDoctype === 'Employee') fieldsQuery = '["name", "employee_name"]';
+    if (linkDoctype === 'Item') fieldsQuery = '["name", "item_name", "has_batch_no", "image", "description", "stock_uom"]';
     if (linkDoctype === 'Item Price') fieldsQuery = '["item_code", "price_list", "currency", "price_list_rate"]';
     if (linkDoctype === 'Batch') fieldsQuery = '["name", "item", "batch_qty"]';
     if (linkDoctype === 'Warehouse') fieldsQuery = '["name", "company", "is_group"]';
@@ -650,6 +733,22 @@ ipcMain.handle('links:sync-doctype', async (_event, linkDoctype) => {
     }
 
     const data = await response.json();
+
+    // For Payment Terms Template, fetch each template's detail to get its credit_days
+    if (linkDoctype === 'Payment Terms Template') {
+      const headers = { 'Authorization': `token ${settings.api_key}:${settings.api_secret}` };
+      for (const d of data.data) {
+        try {
+          const dr = await fetch(`${settings.url}/api/resource/Payment%20Terms%20Template/${encodeURIComponent(d.name)}`, { headers });
+          if (dr.ok) {
+            const dj = await dr.json();
+            const first = (dj.data && dj.data.terms && dj.data.terms[0]) || {};
+            d._credit_days = Number(first.credit_days) || 0;
+            d._payment_term = first.payment_term || '';
+          }
+        } catch (e) { /* ignore individual failures */ }
+      }
+    }
     
     db.exec('BEGIN');
     try {
@@ -686,6 +785,12 @@ ipcMain.handle('links:sync-doctype', async (_event, linkDoctype) => {
           if (linkDoctype === 'Batch') {
             extra = JSON.stringify({ item: d.item, batch_qty: d.batch_qty });
           }
+          if (linkDoctype === 'Item') {
+            extra = JSON.stringify({ item_name: d.item_name, has_batch_no: d.has_batch_no, image: d.image || '', description: d.description || '', stock_uom: d.stock_uom || '' });
+          }
+          if (linkDoctype === 'Payment Terms Template') {
+            extra = JSON.stringify({ credit_days: d._credit_days || 0, payment_term: d._payment_term || '' });
+          }
           if (linkDoctype === 'Warehouse') {
             extra = JSON.stringify({ company: d.company, is_group: d.is_group });
           }
@@ -696,6 +801,10 @@ ipcMain.handle('links:sync-doctype', async (_event, linkDoctype) => {
     } catch (err) {
       db.exec('ROLLBACK');
       throw err;
+    }
+
+    if (linkDoctype === 'Item') {
+      downloadItemImages(settings, data.data).catch(e => console.error('[Images] Batch failed:', e));
     }
 
     return { success: true, count: data.data.length };
@@ -829,7 +938,7 @@ async function performMasterSync() {
       if (doctype === 'Company')  fieldsQuery = '["name", "default_currency"]';
       if (doctype === 'Account')  fieldsQuery = '["name", "company", "account_currency", "is_group", "account_type"]';
       if (doctype === 'Price List') fieldsQuery = '["name", "currency", "selling", "buying"]';
-      if (doctype === 'Item') fieldsQuery = '["name", "item_name", "has_batch_no"]';
+      if (doctype === 'Item') fieldsQuery = '["name", "item_name", "has_batch_no", "image", "description", "stock_uom"]';
       if (doctype === 'Employee') fieldsQuery = '["name", "employee_name"]';
       if (doctype === 'Item Price') fieldsQuery = '["item_code", "price_list", "currency", "price_list_rate"]';
       if (doctype === 'Batch') fieldsQuery = '["name", "item", "batch_qty"]';
@@ -848,6 +957,21 @@ async function performMasterSync() {
       }
 
       const data = await response.json();
+
+      if (doctype === 'Payment Terms Template') {
+        const headers = { 'Authorization': `token ${settings.api_key}:${settings.api_secret}` };
+        for (const d of data.data) {
+          try {
+            const dr = await fetch(`${settings.url}/api/resource/Payment%20Terms%20Template/${encodeURIComponent(d.name)}`, { headers });
+            if (dr.ok) {
+              const dj = await dr.json();
+              const first = (dj.data && dj.data.terms && dj.data.terms[0]) || {};
+              d._credit_days = Number(first.credit_days) || 0;
+              d._payment_term = first.payment_term || '';
+            }
+          } catch (e) { /* ignore */ }
+        }
+      }
       
 
       db.exec('BEGIN');
@@ -869,7 +993,7 @@ async function performMasterSync() {
               extra = JSON.stringify({ currency: d.currency, selling: d.selling, buying: d.buying });
             }
             if (doctype === 'Item') {
-              extra = JSON.stringify({ item_name: d.item_name, has_batch_no: d.has_batch_no });
+              extra = JSON.stringify({ item_name: d.item_name, has_batch_no: d.has_batch_no, image: d.image || '', description: d.description || '', stock_uom: d.stock_uom || '' });
             }
             if (doctype === 'Company') {
               extra = JSON.stringify({ default_currency: d.default_currency });
@@ -888,6 +1012,12 @@ async function performMasterSync() {
             if (doctype === 'Batch') {
               extra = JSON.stringify({ item: d.item, batch_qty: d.batch_qty });
             }
+            if (doctype === 'Item') {
+              extra = JSON.stringify({ item_name: d.item_name, has_batch_no: d.has_batch_no, image: d.image || '' });
+            }
+            if (doctype === 'Payment Terms Template') {
+              extra = JSON.stringify({ credit_days: d._credit_days || 0, payment_term: d._payment_term || '' });
+            }
             if (doctype === 'Warehouse') {
               extra = JSON.stringify({ company: d.company, is_group: d.is_group });
             }
@@ -899,6 +1029,10 @@ async function performMasterSync() {
       } catch (err) {
         db.exec('ROLLBACK');
         throw err;
+      }
+
+      if (doctype === 'Item') {
+        downloadItemImages(settings, data.data).catch(e => console.error('[Images] Batch failed:', e));
       }
       
       successCount++;
@@ -1088,7 +1222,7 @@ ipcMain.handle('settings:get-app-info', () => {
   return {
     appName: 'ERPNext SyncFlow',
     client: 'Future Medicals',
-    version: '1.0.0',
+    version: '2.0.0',
     developer: "Buyinza Devp't",
     whatsapp: '+256 703455638',
     connectedUrl: url ? url.value : 'Not connected'
@@ -1186,6 +1320,54 @@ ipcMain.handle('company:get-currency', (_event, companyName) => {
   return '';
 });
 
+ipcMain.handle('item:get-image-base64', (_event, itemCode) => {
+  try {
+    const row = db.prepare(`SELECT local_file FROM item_images WHERE item_code = ?`).get(itemCode);
+    if (!row || !row.local_file) return { success: false };
+    const filePath = path.join(itemImageDir(), row.local_file);
+    if (!fs.existsSync(filePath)) return { success: false };
+    const buf = fs.readFileSync(filePath);
+    const ext = path.extname(row.local_file).toLowerCase();
+    const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+    return { success: true, mime, data: buf.toString('base64') };
+  } catch (e) {
+    console.error('get-image-base64 error:', e);
+    return { success: false };
+  }
+});
+
+ipcMain.handle('item:has-image', (_event, itemCode) => {
+  const row = db.prepare(`SELECT local_file FROM item_images WHERE item_code = ?`).get(itemCode);
+  return !!(row && row.local_file);
+});
+
+ipcMain.handle('app:get-asset-base64', (_event, filename) => {
+  try {
+    const { app } = require('electron');
+    const filePath = path.join(app.getAppPath(), 'public', filename);
+    if (!fs.existsSync(filePath)) return { success: false };
+    const buf = fs.readFileSync(filePath);
+    const ext = path.extname(filename).toLowerCase();
+    const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+    return { success: true, mime, data: buf.toString('base64') };
+  } catch (e) {
+    console.error('get-asset-base64 error:', e);
+    return { success: false };
+  }
+});
+
+ipcMain.handle('payment-terms:get-credit-days', (_event, templateName) => {
+  try {
+    const row = db.prepare(`SELECT extra_data FROM link_cache WHERE doctype = 'Payment Terms Template' AND name = ?`).get(templateName);
+    if (row && row.extra_data) {
+      const extra = JSON.parse(row.extra_data);
+      return { success: true, credit_days: Number(extra.credit_days) || 0 };
+    }
+    return { success: false, credit_days: 0 };
+  } catch (e) {
+    return { success: false, credit_days: 0 };
+  }
+});
 
 
 // Export it so main.js can use it

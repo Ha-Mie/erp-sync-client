@@ -55,6 +55,13 @@ export const formConfigs = {
           { name: "valuation_rate", label: "Valuation Rate", type: "Currency", required: false },
           { name: "description", label: "Description", type: "Text", required: false }
         ]
+      },
+      {
+        title: "Serial Nos and Batches",
+        fields: [
+          { name: "has_batch_no", label: "Has Batch No", type: "Check", default: 0 }
+        ]
+
       }
     ]
   },
@@ -72,7 +79,7 @@ export const formConfigs = {
               { name: "quotation_to", label: "Quotation To", type: "Select", options: "Customer", default: "Customer", required: true },
               { name: "party_name", label: "Customer", type: "Link", options: "Customer", required: true },
               { name: "transaction_date", label: "Date", type: "Date", default: "Today", required: true },
-              { name: "valid_till", label: "Valid Till", type: "Date", required: false },
+              { name: "valid_till", label: "Valid Till", type: "Date", default: "Today", required: false },
               
             ]
           },
@@ -138,7 +145,7 @@ export const formConfigs = {
             fields: [
               { name: "customer", label: "Customer", type: "Link", options: "Customer", required: true },
               { name: "transaction_date", label: "Date", type: "Date", default: "Today", required: true },
-              { name: "delivery_date", label: "Delivery Date", type: "Date", required: false },
+              { name: "delivery_date", label: "Delivery Date", type: "Date", default: "Today", required: true },
               { name: "company", label: "Company", type: "Link", options: "Company", required: false }
             ]
           },
@@ -147,13 +154,14 @@ export const formConfigs = {
             fields: [
               { name: "currency", label: "Currency", type: "Link", options: "Currency", required: true },
               { name: "selling_price_list", label: "Price List", type: "Link", options: "Price List", required: true, default: "Standard Selling", filters: { selling: 1 } },
+              { name: "set_warehouse", label: "Set Source Warehouse", type: "Link", options: "Warehouse", required: true}
             ]
           },
           {
             title: "Items",
             fields: [
               { name: "items", label: "Items Grid", type: "Table", options: "Sales Order Item", required: true },
-              { name: "remarks", label: "Remarks", type: "Text", required: true }
+              { name: "custom_remarks", label: "Remarks", type: "Text", required: true }
             ]
           }
         ]
@@ -171,7 +179,7 @@ export const formConfigs = {
           {
             title: "Terms and Conditions",
             fields: [
-              { name: "tc_name", label: "Terms", type: "Link", options: "Terms and Conditions", required: false },
+              { name: "tc_name", label: "Terms", type: "Link", options: "Terms and Conditions", required: true },
               { name: "terms", label: "Terms and Conditions Details", type: "Text", required: false }
             ]
           }
@@ -264,7 +272,7 @@ export const formConfigs = {
             fields: [
               { name: "customer", label: "Customer", type: "Link", options: "Customer", required: true },
               { name: "posting_date", label: "Posting Date", type: "Date", default: "Today", required: true },
-              { name: "due_date", label: "Due Date", type: "Date", required: false },
+              { name: "due_date", label: "Due Date", type: "Date", default: "Today", required: false },
               { name: "company", label: "Company", type: "Link", options: "Company", required: false },
             ]
           },
@@ -383,30 +391,49 @@ export const formConfigs = {
   },
 
   "Delivery Note": {
-    sections: [
+    tabs: [
       {
-        title: "Delivery Details",
-        fields: [
-          { name: "customer", label: "Customer", type: "Link", options: "Customer", required: true },
-          { name: "posting_date", label: "Posting Date", type: "Date", default: "Today", required: true },
-          { name: "posting_time", label: "Posting Time", type: "Time",  default: "Now", required: true },
-          { name: "company", label: "Company", type: "Link", options: "Company", required: false }
+        name: "details",
+        label: "Details",
+        sections: [
+          {
+            title: "Delivery Details",
+            fields: [
+              { name: "customer", label: "Customer", type: "Link", options: "Customer", required: true },
+              { name: "posting_date", label: "Posting Date", type: "Date", default: "Today", required: true },
+              { name: "posting_time", label: "Posting Time", type: "Time",  default: "Now", required: true },
+              { name: "company", label: "Company", type: "Link", options: "Company", required: false }
+            ]
+          },
+          {
+            title: "Currency and Price List",
+            fields: [
+              { name: "currency", label: "Currency", type: "Link", options: "Currency", required: true },
+              { name: "selling_price_list", label: "Price List", type: "Link", options: "Price List", required: true, default: "Standard Selling", filters: { selling: 1 } },
+              { name: "set_warehouse", label: "Set Source Warehouse", type: "Link", options: "Warehouse", required: true}
+            ]
+          },
+          {
+            title: "Items",
+            fields: [
+              { name: "items", label: "Items Grid", type: "Table", options: "Delivery Note Item", required: true }
+            ]
+          }
         ]
       },
       {
-        title: "Currency and Price List",
-        fields: [
-          { name: "currency", label: "Currency", type: "Link", options: "Currency", required: true },
-          { name: "selling_price_list", label: "Price List", type: "Link", options: "Price List", required: true, default: "Standard Selling", filters: { selling: 1 } },
-          { name: "set_warehouse", label: "Set Source Warehouse", type: "Link", options: "Warehouse", required: true}
+        name: "terms",
+        label: "Terms",
+        sections: [
+          {
+            title: "Terms and Conditions",
+            fields: [
+              { name: "tc_name", label: "Terms", type: "Link", options: "Terms and Conditions", required: false },
+              { name: "terms", label: "Terms and Conditions Details", type: "Text", required: false }
+            ]
+          }
         ]
       },
-      {
-        title: "Items",
-        fields: [
-          { name: "items", label: "Items Grid", type: "Table", options: "Delivery Note Item", required: true }
-        ]
-      }
     ]
   },
 

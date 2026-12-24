@@ -30,6 +30,34 @@
         --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
         --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
       }
+      
+
+      /* Make Tom Select controls match the rest of the form inputs */
+      .ts-wrapper .ts-control {
+        padding: 10px;
+        font-size: 14px;
+        width: 100%;
+        border: 1px solid #d1d5db;
+        border-radius: 4px;
+        min-height: 38px;
+        box-sizing: border-box;
+      }
+
+      .ts-wrapper .ts-control input {
+        font-size: 14px;
+        padding: 0;
+      }
+
+      .ts-wrapper.single .ts-control::after {
+        /* keep the dropdown arrow consistent */
+        right: 12px;
+      }
+
+      .ts-wrapper .ts-dropdown {
+        font-size: 14px;
+        z-index: 9999;
+      }
+
 
       * { box-sizing: border-box; }
 
@@ -176,6 +204,280 @@
       .accordion-content.active { display: block; }
       .accordion-header.active i.fa-chevron-right { transform: rotate(90deg); }
       .accordion-header i.fa-chevron-right { transition: transform 0.3s; }
+      
+        /* =========================================================
+        FORM DESIGN SYSTEM — balanced, structured, less white
+        ========================================================= */
+
+      /* --- Form screen background: very subtle gray, not pure white --- */
+      #form-screen {
+        background: #eef2f7 !important;
+      }
+
+      /* --- Form container: tighter, less empty margin --- */
+      #form-screen .form-container {
+        max-width: 1100px;
+        padding: 24px 28px 28px 28px;
+        background: #ffffff;
+        border-radius: 12px;
+        border: 1px solid #dfe5ec;
+        box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 8px 20px rgba(16, 24, 40, 0.06);
+      }
+
+      /* --- Section headings: tighter spacing, stronger contrast --- */
+      #dynamic-form-fields h4 {
+        font-size: 11px !important;
+        font-weight: 700 !important;
+        color: #1e293b !important;
+        letter-spacing: 0.8px;
+        text-transform: uppercase;
+        margin: 20px 0 10px 0 !important;
+        padding: 0 0 8px 0 !important;
+        border-bottom: 1px solid #e2e8f0 !important;
+        position: relative;
+      }
+      #dynamic-form-fields h4::after {
+        content: '';
+        position: absolute;
+        left: 0;
+        bottom: -1px;
+        width: 28px;
+        height: 2px;
+        background: #3b82f6;
+        border-radius: 2px;
+      }
+      #dynamic-form-fields h4:first-child {
+        margin-top: 0 !important;
+      }
+
+      /* --- Field groups: tighter --- */
+      .form-group {
+        margin-bottom: 12px !important;
+      }
+
+      /* --- Labels: smaller, darker, tighter --- */
+      .form-group > label {
+        display: block;
+        font-size: 11px !important;
+        font-weight: 600 !important;
+        color: #475569 !important;
+        letter-spacing: 0.3px;
+        text-transform: uppercase;
+        margin-bottom: 4px !important;
+      }
+
+      /* --- Inputs: slightly more compact, clear border --- */
+      .form-group input[type="text"],
+      .form-group input[type="number"],
+      .form-group input[type="date"],
+      .form-group input[type="time"],
+      .form-group input[type="email"],
+      .form-group select,
+      .form-group textarea {
+        width: 100%;
+        padding: 8px 10px !important;
+        font-size: 13px !important;
+        font-weight: 500;
+        color: #0f172a !important;
+        background: #ffffff;
+        border: 1.5px solid #cfd6df !important;
+        border-radius: 7px !important;
+        box-shadow: inset 0 1px 2px rgba(16, 24, 40, 0.03);
+        transition: border-color .15s ease, box-shadow .15s ease, background .15s ease;
+        box-sizing: border-box;
+        outline: none;
+      }
+
+      .form-group input:hover,
+      .form-group select:hover,
+      .form-group textarea:hover {
+        border-color: #9fb0c4 !important;
+      }
+
+      .form-group input:focus,
+      .form-group select:focus,
+      .form-group textarea:focus {
+        border-color: #3b82f6 !important;
+        box-shadow:
+          0 0 0 3px rgba(59, 130, 246, 0.14),
+          inset 0 1px 2px rgba(16, 24, 40, 0.03) !important;
+        background: #ffffff !important;
+      }
+
+      .form-group input::placeholder,
+      .form-group textarea::placeholder {
+        color: #94a3b8 !important;
+        font-weight: 400;
+      }
+
+      /* --- Readonly / disabled --- */
+      .form-group input[readonly],
+      .form-group input:disabled,
+      .form-group select:disabled {
+        background: #f1f5f9 !important;
+        color: #64748b !important;
+        cursor: not-allowed !important;
+        box-shadow: none !important;
+        border-color: #dfe5ec !important;
+      }
+
+      /* --- Checkboxes --- */
+      .form-group input[type="checkbox"] {
+        width: 16px !important;
+        height: 16px !important;
+        accent-color: #3b82f6;
+        cursor: pointer;
+        box-shadow: none !important;
+      }
+
+      /* --- Tom Select: compact, matches inputs --- */
+      .ts-wrapper .ts-control {
+        padding: 8px 10px !important;
+        font-size: 13px !important;
+        min-height: 36px !important;
+        border: 1.5px solid #cfd6df !important;
+        border-radius: 7px !important;
+        background: #ffffff !important;
+        box-shadow: inset 0 1px 2px rgba(16, 24, 40, 0.03) !important;
+        transition: border-color .15s ease, box-shadow .15s ease;
+      }
+      .ts-wrapper .ts-control input,
+      .ts-wrapper .ts-control input[type="text"] {
+        margin-bottom: 0 !important;
+        padding: 0 !important;
+        border: none !important;
+        box-shadow: none !important;
+        background: transparent !important;
+        width: 100% !important;
+        font-size: 13px !important;
+        color: #0f172a !important;
+      }
+      .ts-wrapper.focus .ts-control,
+      .ts-wrapper .ts-control.focus {
+        border-color: #3b82f6 !important;
+        box-shadow:
+          0 0 0 3px rgba(59, 130, 246, 0.14),
+          inset 0 1px 2px rgba(16, 24, 40, 0.03) !important;
+      }
+      .ts-wrapper .ts-dropdown {
+        border: 1px solid #dfe5ec !important;
+        border-radius: 9px !important;
+        box-shadow: 0 12px 28px rgba(16, 24, 40, 0.14) !important;
+        font-size: 13px !important;
+        padding: 4px !important;
+        z-index: 9999 !important;
+        margin-top: 4px !important;
+      }
+      .ts-wrapper .ts-dropdown .option {
+        border-radius: 6px !important;
+        padding: 7px 10px !important;
+        font-weight: 500;
+      }
+      .ts-wrapper .ts-dropdown .option.active {
+        background: #eff6ff !important;
+        color: #1d4ed8 !important;
+      }
+
+      /* --- "Add Item" button: subtler, compact --- */
+      .form-group .btn-add-row {
+        background: #f1f5f9 !important;
+        color: #2563eb !important;
+        border: 1px dashed #93c5fd !important;
+        border-radius: 7px !important;
+        padding: 6px 12px !important;
+        font-size: 12px !important;
+        font-weight: 600 !important;
+        cursor: pointer;
+        transition: background .15s ease, border-color .15s ease;
+        box-shadow: none !important;
+      }
+      .form-group .btn-add-row:hover {
+        background: #eff6ff !important;
+        border-color: #3b82f6 !important;
+      }
+
+      /* --- Row remove button --- */
+      .btn-remove-row {
+        border-radius: 6px !important;
+        font-weight: 700 !important;
+        transition: filter .15s ease, transform .05s ease;
+        box-shadow: none !important;
+      }
+      .btn-remove-row:hover {
+        filter: brightness(0.92);
+        transform: translateY(-1px);
+      }
+
+      /* --- Form action buttons: compact --- */
+      #btn-save-new,
+      #btn-update-record,
+      #btn-ready-record,
+      #btn-delete-record {
+        padding: 9px 16px !important;
+        font-size: 13px !important;
+        font-weight: 600 !important;
+        border-radius: 8px !important;
+        border: none !important;
+        cursor: pointer !important;
+        transition: filter .15s ease, transform .05s ease, box-shadow .15s ease;
+        box-shadow: 0 1px 2px rgba(16, 24, 40, 0.08);
+      }
+      #btn-save-new,
+      #btn-update-record {
+        background: #2563eb !important;
+        color: #ffffff !important;
+      }
+      #btn-save-new:hover,
+      #btn-update-record:hover {
+        filter: brightness(0.95);
+        transform: translateY(-1px);
+        box-shadow: 0 3px 10px rgba(37, 99, 235, 0.25);
+      }
+      #btn-ready-record {
+        color: #ffffff !important;
+      }
+      #btn-ready-record:hover {
+        filter: brightness(0.95);
+        transform: translateY(-1px);
+      }
+      #btn-delete-record {
+        background: #dc3545 !important;
+        color: #ffffff !important;
+      }
+      #btn-delete-record:hover {
+        filter: brightness(0.92);
+        transform: translateY(-1px);
+      }
+
+      /* --- Print button --- */
+      #btn-print-record {
+        border-radius: 8px !important;
+        font-weight: 600 !important;
+        padding: 8px 14px !important;
+        box-shadow: 0 1px 2px rgba(16, 24, 40, 0.08);
+        transition: filter .15s ease, transform .05s ease;
+      }
+      #btn-print-record:hover {
+        filter: brightness(0.95);
+        transform: translateY(-1px);
+      }
+
+      /* --- Table wrapper: tinted background so rows don't float on white --- */
+      .form-group > div[style*="border: 1px solid #d1d8dd"] {
+        border: 1.5px solid #dfe5ec !important;
+        border-radius: 10px !important;
+        background: #f8fafc !important;
+        padding: 10px !important;
+      }
+
+      /* --- Total Amount strip: subtle tinted bar --- */
+      #dynamic-form-fields [id^="total-amount-"] {
+        font-variant-numeric: tabular-nums;
+        letter-spacing: 0.2px;
+        font-weight: 700;
+      }
+
+
     </style>
     
   </head>
