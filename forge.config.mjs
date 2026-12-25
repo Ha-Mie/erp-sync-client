@@ -10,10 +10,14 @@ const config = {
   packagerConfig: {
     icon: './icon',
     asar: true,
+    extraResource: ['./public'],
   },
   rebuildConfig: {},
   makers: [
-    new MakerSquirrel({}),
+    new MakerSquirrel({
+      name: 'ERPNextSyncClient',
+    }),
+    // new MakerSquirrel({}),
     new MakerZIP({}, ['darwin']),
     new MakerRpm({}),
     new MakerDeb({}),

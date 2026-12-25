@@ -1,4 +1,5 @@
-const { ipcMain } = require('electron');
+// const { ipcMain } = require('electron');
+const { ipcMain, app } = require('electron');
 const crypto = require('crypto');
 const db = require('./database');
 const fs = require('fs');
@@ -718,6 +719,7 @@ ipcMain.handle('links:sync-doctype', async (_event, linkDoctype) => {
     if (linkDoctype === 'Item Price') fieldsQuery = '["item_code", "price_list", "currency", "price_list_rate"]';
     if (linkDoctype === 'Batch') fieldsQuery = '["name", "item", "batch_qty"]';
     if (linkDoctype === 'Warehouse') fieldsQuery = '["name", "company", "is_group"]';
+    if (linkDoctype === 'Terms and Conditions') fieldsQuery = '["name", "terms"]';
 
     // Ensure the DocType name is URL encoded (handles spaces correctly)
     const encodedDoctype = encodeURIComponent(linkDoctype);
@@ -793,6 +795,9 @@ ipcMain.handle('links:sync-doctype', async (_event, linkDoctype) => {
           }
           if (linkDoctype === 'Warehouse') {
             extra = JSON.stringify({ company: d.company, is_group: d.is_group });
+          }
+          if (linkDoctype === 'Terms and Conditions') {
+            extra = JSON.stringify({ terms: d.terms || '' });
           }
           insertStmt.run(linkDoctype, d.name, extra);
         });
@@ -943,6 +948,7 @@ async function performMasterSync() {
       if (doctype === 'Item Price') fieldsQuery = '["item_code", "price_list", "currency", "price_list_rate"]';
       if (doctype === 'Batch') fieldsQuery = '["name", "item", "batch_qty"]';
       if (doctype === 'Warehouse') fieldsQuery = '["name", "company", "is_group"]';
+      if (doctype === 'Terms and Conditions') fieldsQuery = '["name", "terms"]';
 
       
       const encodedDoctype = encodeURIComponent(doctype);
@@ -1020,6 +1026,9 @@ async function performMasterSync() {
             }
             if (doctype === 'Warehouse') {
               extra = JSON.stringify({ company: d.company, is_group: d.is_group });
+            }
+            if (doctype === 'Terms and Conditions') {
+              extra = JSON.stringify({ terms: d.terms || '' });
             }
             insertStmt.run(doctype, d.name, extra);
 
@@ -1281,6 +1290,16 @@ ipcMain.handle('items:get-rate', (_event, { itemCode, priceList }) => {
 // 14. FETCH THE TERMS DETAILS
 // ==================================
 ipcMain.handle('items:get-terms-and-conditions', async (_event, templateName) => {
+  // 1. Try local cache first (works offline)
+  try {
+    const row = db.prepare(`SELECT extra_data FROM link_cache WHERE doctype = 'Terms and Conditions' AND name = ?`).get(templateName);
+    if (row && row.extra_data) {
+      const extra = JSON.parse(row.extra_data);
+      if (extra.terms) return { success: true, text: extra.terms };
+    }
+  } catch (e) { /* ignore */ }
+
+  // 2. Fallback to network if not cached
   const config = db.prepare(`SELECT * FROM settings`).all();
   const settings = {};
   config.forEach(item => settings[item.key] = item.value);
@@ -1290,13 +1309,30 @@ ipcMain.handle('items:get-terms-and-conditions', async (_event, templateName) =>
       headers: { 'Authorization': `token ${settings.api_key}:${settings.api_secret}` }
     });
     const data = await response.json();
-    
-    // ERPNext stores the text in the "terms" field
-    return { success: true, text: data.data.terms || "" }; 
+    return { success: true, text: data.data.terms || "" };
   } catch (error) {
     return { success: false, text: "" };
   }
 });
+
+
+// ipcMain.handle('items:get-terms-and-conditions', async (_event, templateName) => {
+//   const config = db.prepare(`SELECT * FROM settings`).all();
+//   const settings = {};
+//   config.forEach(item => settings[item.key] = item.value);
+
+//   try {
+//     const response = await fetch(`${settings.url}/api/resource/Terms and Conditions/${encodeURIComponent(templateName)}`, {
+//       headers: { 'Authorization': `token ${settings.api_key}:${settings.api_secret}` }
+//     });
+//     const data = await response.json();
+    
+//     // ERPNext stores the text in the "terms" field
+//     return { success: true, text: data.data.terms || "" }; 
+//   } catch (error) {
+//     return { success: false, text: "" };
+//   }
+// });
 
 // ==========================================
 // COMPANY CURRENCY DEFAULT
@@ -1343,9 +1379,17 @@ ipcMain.handle('item:has-image', (_event, itemCode) => {
 
 ipcMain.handle('app:get-asset-base64', (_event, filename) => {
   try {
-    const { app } = require('electron');
-    const filePath = path.join(app.getAppPath(), 'public', filename);
-    if (!fs.existsSync(filePath)) return { success: false };
+    const basePath = app.isPackaged
+      ? path.join(process.resourcesPath, 'public')
+      : path.join(__dirname, '..', '..', 'public');
+
+    const filePath = path.join(basePath, filename);
+
+    if (!fs.existsSync(filePath)) {
+      console.error('Asset not found:', filePath);
+      return { success: false };
+    }
+
     const buf = fs.readFileSync(filePath);
     const ext = path.extname(filename).toLowerCase();
     const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
@@ -1355,6 +1399,21 @@ ipcMain.handle('app:get-asset-base64', (_event, filename) => {
     return { success: false };
   }
 });
+
+// ipcMain.handle('app:get-asset-base64', (_event, filename) => {
+//   try {
+//     const { app } = require('electron');
+//     const filePath = path.join(app.getAppPath(), 'public', filename);
+//     if (!fs.existsSync(filePath)) return { success: false };
+//     const buf = fs.readFileSync(filePath);
+//     const ext = path.extname(filename).toLowerCase();
+//     const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+//     return { success: true, mime, data: buf.toString('base64') };
+//   } catch (e) {
+//     console.error('get-asset-base64 error:', e);
+//     return { success: false };
+//   }
+// });
 
 ipcMain.handle('payment-terms:get-credit-days', (_event, templateName) => {
   try {
