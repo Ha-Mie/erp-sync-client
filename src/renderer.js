@@ -695,6 +695,10 @@ async function attachFormListeners(existingData = {}) {
         if (field.options === 'Customer' || field.options === 'Supplier') {
           initTomSelect(fieldName);
         }
+
+        if (fieldName === 'paid_from' || fieldName === 'paid_to') {
+          initTomSelect(fieldName);
+        }
       }
     }
   }
@@ -795,25 +799,58 @@ async function attachFormListeners(existingData = {}) {
   const peParty = document.getElementById('field-party');
 
   if (pePartyType && peParty) {
-    
-    // Helper function to load parties and preserve the selected value
+
     const loadParties = (selectedType, currentParty) => {
       if (!selectedType) {
+        // Tear down Tom Select if present, then reset the native select
+        if (peParty.tomselect) peParty.tomselect.destroy();
         peParty.innerHTML = `<option value="">Select Party Type first...</option>`;
         return;
       }
+
+      // Tear down any existing Tom Select instance before we swap options
+      if (peParty.tomselect) peParty.tomselect.destroy();
+
       peParty.innerHTML = '<option value="">Loading...</option>';
-      
+
       window.api.getLinkOptions(selectedType, '').then(options => {
         let optsHTML = `<option value="">Select...</option>`;
         options.forEach(opt => {
-          // Re-select the saved party if it matches
           const isSelected = opt.value === currentParty ? 'selected' : '';
           optsHTML += `<option value="${opt.value}" ${isSelected}>${opt.label}</option>`;
         });
         peParty.innerHTML = optsHTML;
+
+        // Re-init Tom Select fresh on the new options
+        initTomSelect('party');
       });
     };
+    
+    // Helper function to load parties and preserve the selected value
+    // const loadParties = (selectedType, currentParty) => {
+    //   if (!selectedType) {
+    //     peParty.innerHTML = `<option value="">Select Party Type first...</option>`;
+    //     return;
+    //   }
+    //   peParty.innerHTML = '<option value="">Loading...</option>';
+      
+    //   window.api.getLinkOptions(selectedType, '').then(options => {
+    //     let optsHTML = `<option value="">Select...</option>`;
+    //     options.forEach(opt => {
+    //       // Re-select the saved party if it matches
+    //       const isSelected = opt.value === currentParty ? 'selected' : '';
+    //       optsHTML += `<option value="${opt.value}" ${isSelected}>${opt.label}</option>`;
+    //     });
+    //     peParty.innerHTML = optsHTML;
+
+    //     // If Tom Select is already attached, refresh it with the new options
+    //     if (peParty.tomselect) {
+    //       peParty.tomselect.sync();
+    //     } else {
+    //       initTomSelect('party');
+    //     }
+    //   });
+    // };
 
     // 1. Initial Load (when opening the form)
     if (pePartyType.value) {
@@ -1159,6 +1196,14 @@ async function attachFormListeners(existingData = {}) {
                   searchField: ['value', 'label'],
                   maxOptions: null,
                   placeholder: 'Search item...',
+                });
+              }
+
+              if (childField.options === 'Account' && !childSelect.tomselect) {
+                new TomSelect(childSelect, {
+                  searchField: ['value', 'label'],
+                  maxOptions: null,
+                  placeholder: 'Search account...',
                 });
               }
 
@@ -2134,7 +2179,8 @@ window.openRecordForm = async (localId, isReadOnly = false) => {
         const data = extractFormData();
         if (!data) return;
         await window.api.updateRecord(localId, activeDoctype, data);
-        backToList();
+        openRecordForm(localId, false);
+        // backToList();
       } catch (error) {
         alert(error.message);
       }
